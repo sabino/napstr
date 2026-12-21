@@ -196,6 +196,9 @@ impl Downloads {
         }) {
             return Ok(existing.request_id.clone());
         }
+        // A retry supersedes terminal jobs. Otherwise consumers polling by
+        // file ID can pick an old failure before the new transfer.
+        jobs.retain(|_, job| job.track.file_id != track.file_id);
         // Keep persistent state and remote responses bounded.
         while jobs.len() >= 200 {
             let removable = jobs

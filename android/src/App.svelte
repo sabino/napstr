@@ -38,6 +38,78 @@
   $effect(() => { manualPairOpen = !mobile; });
   let pairingDialog: HTMLDialogElement;
   let status = $state<CompanionStatus>({ streamOnly: false, paired: false, connected: false, desktopName: '', endpointId: '', libraryRevision: 0, error: '' });
+  const standalone = $derived(status.endpointId === 'standalone');
+  type Page = 'Home' | 'Search' | 'Your Library';
+  let page = $state<Page>('Home');
+  let pairScreen = $state(false);
+  let expanded = $state(false);
+  let discovery = $state<RemoteTrack[]>([]);
+  let discovering = $state(false);
+  let discoveryError = $state('');
+  let recent = $state<RemoteTrack[]>([]);
+  let playWhenReady = $state('');
+  let playlist = $state('');
+  let playlistDialog: HTMLDialogElement;
+  let playlistTrack = $state<RemoteTrack | null>(null);
+  let newName = $state('');
+  type Playlist = {name:string; items:RemoteTrack[]};
+  let lists = $state<Playlist[]>([]);
+  const picks = $derived.by(() => {
+    const artists = new Set([...likedMusic, ...recent].map(t => t.artist.toLowerCase()).filter(Boolean));
+    return discovery.filter(t => !t.local && artists.has(t.artist.toLowerCase()));
+  });
+
+  async function discover() {
+    if (discovering) return;
+    discovering = true;
+    discoveryError = '';
+    try { discovery = await invoke<RemoteTrack[]>('remote_search', {query:''}); }
+    catch (e) { discoveryError = String(e); }
+    finally { discovering = false; }
+  }
+
+  async function navigate(to: Page, term = '') {
+    activeTab = 'music';
+    page = to;
+    playlist = '';
+    query = term;
+    showingLikedMusic = false;
+    window.scrollTo(0,0);
+    if (to === 'Search' && !term) {
+      musicViewVersion++;
+      tracks = [];
+      total = 0;
+      loading = loadingMore = searchingNetwork = false;
+      await tick();
+      document.querySelector<HTMLInputElement>('.search-area input')?.focus();
+    } else if (term) await searchTracks(term);
+    else await loadLibrary();
+  }
+
+  function openList(list: Playlist) {
+    musicViewVersion++;
+    playlist = list.name;
+    showingLikedMusic = loading = loadingMore = searchingNetwork = false;
+    tracks = [...list.items];
+    total = tracks.length;
+    void refreshTrackAvailability(tracks);
+  }
+
+  function changeList(name: string) {
+    if (!playlistTrack || !name) return;
+    const track = playlistTrack;
+    let list = lists.find(l => l.name === name);
+    if (!list) {
+      list = {name,items:[track]};
+      lists = [...lists,list];
+    } else if (list.items.some(t => t.fileId === track.fileId)) {
+      list.items = list.items.filter(t => t.fileId !== track.fileId);
+    } else list.items.push(track);
+    saveLikes('napstr-lists',lists);
+    if (playlist === name) openList(list);
+    playlistDialog.close();
+  }
+
   let statusLoading = $state(true);
   let statusPending = $state(false);
   let pairingCode = $state('');
@@ -353,6 +425,7 @@
     try {
       const device = ({ android: 'Android', ios: 'iPhone or iPad', windows: 'Windows', macos: 'Mac', linux: 'Linux' } as Record<string, string>)[platform] || 'this device';
       const desktop = await invoke<string>('pair_desktop', { code: code.trim(), deviceName: `Napstrfy on ${device}` });
+      if (standalone) { location.reload(); return; }
       pairingCode = '';
       notice = msg("Connected to {p0}", { p0: desktop });
       await refreshStatus();
@@ -427,6 +500,7 @@
         navigator.mediaSession.playbackState = 'none';
       }
       pairingDialog.close();
+      if (platform === 'android') location.reload();
     } catch (nextError) {
       pairingDialog.close();
       error = String(nextError);
@@ -434,12 +508,12 @@
   }
 
   function showPairing() {
-    if (!status.paired) { activeTab = 'music'; return; }
+    if (!standalone && !status.paired) { activeTab = 'music'; return; }
     pairingDialog.showModal();
   }
 
   async function loadLibrary(append = false) {
-    if (!status.paired || (append && (loading || loadingMore))) return;
+    if ((!standalone && !status.paired) || (append && (loading || loadingMore))) return;
     const viewVersion = ++musicViewVersion;
     searchingNetwork = false;
     if (!append) loadingMore = false;
@@ -472,15 +546,15 @@
     silentLibraryRefresh = true;
     const viewVersion = musicViewVersion;
     try {
-      if (showingLikedMusic || query.trim()) {
+      if (showingLikedMusic || playlist || query.trim() || (standalone && page === 'Search')) {
         await refreshTrackAvailability(tracks);
         if (viewVersion === musicViewVersion) loadedLibraryRevision = revision;
         return;
       }
-      const page = await invoke<LibraryPage>('remote_library', { query: '', offset: 0, limit: 100 });
+      const result = await invoke<LibraryPage>('remote_library', { query: '', offset: 0, limit: 100 });
       if (viewVersion !== musicViewVersion) return;
-      tracks = page.tracks;
-      total = page.total;
+      tracks = result.tracks;
+      total = result.total;
       loadedLibraryRevision = revision;
       if (!selected || !tracks.some((track) => track.fileId === selected?.fileId)) selected = tracks[0] ?? null;
     } catch {
@@ -493,7 +567,7 @@
   async function searchTracks(nextQuery = query) {
     query = nextQuery;
     showingLikedMusic = false;
-    if (!query.trim()) return loadLibrary();
+    if (!query.trim()) return standalone && page === 'Search' ? navigate('Search') : loadLibrary();
     const viewVersion = ++musicViewVersion;
     const searchQuery = query.trim();
     loading = true;
@@ -589,14 +663,16 @@
     await playTrack(track);
   }
 
-  async function activateTrack(track: RemoteTrack) {
+  async function activateTrack(track: RemoteTrack, queueSource = tracks) {
+    playWhenReady = standalone && !track.local ? track.fileId : '';
     activeMedia = 'music';
     selected = track;
     if (!track.local) {
       await requestDownload(track);
       return;
     }
-    const queue = tracks.filter((item) => item.local);
+    const queue = queueSource.filter((item) => item.local);
+    if (!queue.some(t => t.fileId === track.fileId)) queue.unshift(track);
     playerQueue = queue;
     playerQueueLibraryVisible = true;
     playerIndex = queue.findIndex((item) => item.fileId === track.fileId);
@@ -620,6 +696,10 @@
       audio.volume = volume;
       await audio.play();
       playing = true;
+      if (standalone) {
+        recent = [cached.track,...recent.filter(t => t.fileId !== cached.track.fileId)].slice(0,20);
+        saveLikes('napstr-recent', recent);
+      }
       const nextIndex = playMode === 'random'
         ? randomUpcoming
         : playerQueue.length > 1
@@ -726,8 +806,10 @@
     }
   }
 
+  let polling = false;
   async function refreshTransfers() {
-    if (!status.connected || status.streamOnly || pending.size === 0) return;
+    if (!status.connected || status.streamOnly || pending.size === 0 || polling) return;
+    polling = true;
     try {
       transfers = await invoke<RemoteTransfer[]>('remote_transfers');
       for (const fileId of [...pending]) {
@@ -743,12 +825,33 @@
           error = msg("{p0}: {p1}", { p0: transfer.filename, p1: transfer.status });
           continue;
         }
+        if (standalone && transfer?.status !== 'Complete') continue;
         if (transfer && transfer.progress < 100 && !/complete|verified/i.test(transfer.status)) continue;
         const original = tracks.find((item) => item.fileId === pendingFileId)
           ?? selectedAudiobook?.chapters.find((item) => item.fileId === pendingFileId);
         const audiobookId = pendingAudiobooks.get(pendingFileId);
         let local: RemoteTrack | undefined;
-        if (audiobookId) {
+        if (standalone && transfer?.status === 'Complete') {
+          const page = await invoke<LibraryPage>('remote_library', {query: '',offset:0,limit:200});
+          local = page.tracks.find(t => t.fileId === pendingFileId);
+          if (!local) {
+            for (let offset = 200; !local && offset < page.total; offset += 200) {
+              const found = await invoke<LibraryPage>('remote_library', {query: '',offset,limit:200});
+              local = found.tracks.find(t => t.fileId === pendingFileId);
+            }
+          }
+          if (local) {
+            const completed = local;
+            const update = (t: RemoteTrack) => t.fileId === pendingFileId ? completed : t;
+            discovery = discovery.map(update);
+            lists = lists.map(l => ({...l, items:l.items.map(update)}));
+            saveLikes('napstr-lists',lists);
+          }
+          if (page.tracks.length && !playlist && !query && !showingLikedMusic && activeTab === 'music') {
+            tracks = page.tracks;
+            total = page.total;
+          }
+        } else if (audiobookId) {
           const refreshed = await invoke<RemoteAudiobook>('remote_audiobook', { audiobookId });
           local = refreshed.chapters.find((item) => item.fileId === pendingFileId && item.local);
           if (selectedAudiobook?.audiobookId === audiobookId) selectedAudiobook = refreshed;
@@ -780,11 +883,15 @@
         nextAudiobooks.delete(pendingFileId);
         pendingAudiobooks = nextAudiobooks;
         notice = msg("{p0} is ready to play", { p0: title(local) });
+        if (standalone && playWhenReady === pendingFileId && activeMedia === 'music') {
+          await activateTrack(local);
+        }
       }
-    } catch { /* the next foreground poll retries */ }
+    } catch { /* the next foreground poll retries */ } finally { polling = false; }
   }
 
   function togglePlayer() {
+    playWhenReady = '';
     if ((!current && !currentPodcast) || caching) return;
     if (audio.paused) audio.play().catch((nextError) => (error = String(nextError)));
     else audio.pause();
@@ -928,6 +1035,7 @@
   }
 
   async function moveTrack(direction: -1 | 1) {
+    playWhenReady = '';
     if (activeMedia !== 'music' || playerQueue.length < 2) return;
     let next: number;
     if (playMode === 'random') {
@@ -1185,6 +1293,7 @@
   }
 
   async function playPodcast(episode: PodcastEpisode) {
+    playWhenReady = '';
     if (caching) return;
     caching = true;
     resetPlaybackTiming();
@@ -1274,9 +1383,25 @@
       const saved = JSON.parse(window.localStorage.getItem('napstrfy-podcast-history') || window.localStorage.getItem('nostrfy-podcast-history') || '[]');
       if (Array.isArray(saved)) podcastHistory = saved.slice(0, 10);
     } catch { podcastHistory = []; }
+    try {
+      recent = JSON.parse(localStorage.getItem('napstr-recent') || '[]').filter(isStoredTrack);
+      lists = JSON.parse(localStorage.getItem('napstr-lists') || '[]');
+    } catch { lists = []; recent = []; }
     void loadCachedLibrary()
       .then(() => refreshStatus(true, false))
-      .then(() => { if (status.connected) void loadLibrary(); });
+      .then(() => {
+        if (status.connected) void loadLibrary();
+        if (standalone) {
+          void discover();
+          void invoke<RemoteTransfer[]>('remote_transfers').then(jobs => {
+            const restored = new Map(pending);
+            for (const job of jobs) {
+              if (!/failed|cancel|complete/i.test(job.status)) restored.set(job.fileId, job.filename);
+            }
+            pending = restored;
+          }).catch(e => {error = String(e);});
+        }
+      });
     void refreshPodcastDownloads();
     const statusTimer = window.setInterval(() => {
       if (!document.hidden) void refreshStatus();
@@ -1313,7 +1438,9 @@
 
 <svelte:head><title>Napstrfy</title></svelte:head>
 
-{#if !status.paired && activeTab !== 'podcasts'}
+{#if statusLoading && !status.paired}
+  <main class="pair-screen"><img width="180" src="/napstr-logo-small.png" alt="Napstr" /></main>
+{:else if !status.paired && (!standalone || pairScreen) && activeTab !== 'podcasts'}
   <main class="pair-screen">
     <div class="pair-glow"></div>
     <div class="pair-logo" aria-label="Napstrfy"><img src={appIcon} alt="" /><span>napstrfy</span></div>
@@ -1337,26 +1464,76 @@
         <button type="submit" disabled={!pairingCode.trim() || pairing || statusLoading}>{pairing ? $t("Connecting…") : $t("Connect to Napstr")}</button>
       </form>
     </details>
+    {#if standalone}<button class="browse-podcasts" onclick={() => pairScreen=false}>← {$t("Home")}</button>{/if}
     <button class="browse-podcasts" onclick={showPodcasts}>{$t("Listen to podcasts without pairing")}</button>
     <LanguageSelect />
     <small class="pair-security">{$t("One-use pairing · no Nostr keys leave your computer")}</small>
   </main>
 {:else}
-  <main class="app-shell" class:desktop={!mobile && platform !== ''}>
+  <main class="app-shell" class:standalone class:desktop={!mobile && platform !== ''}>
     <header class="app-header">
+      {#if standalone}
+        <img class="wordmark" src="/napstr-logo-small.png" alt="Napstr" />
+        <button class="settings-icon" aria-label={$t("Settings")} onclick={showPairing}><svg viewBox="0 0 24 24" width="25" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h5m4 0h9M3 18h9m4 0h5M3 12h11m4 0h3"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="14" cy="18" r="2"/></svg></button>
+      {:else}
       <div class="brand"><img src={appIcon} alt="" /><b>napstrfy</b></div>
       {#if status.paired}
         <button class="desktop-status" class:offline={!status.connected} onclick={reconnect}><i></i><span>{statusPending ? $t("Connecting…") : status.connected ? status.desktopName || $t("Napstr connected") : $t("Reconnect")}{status.streamOnly ? $t(" · Read only") : ''}</span></button>
       {:else}
         <button class="desktop-status offline" onclick={() => (activeTab = 'music')}><i></i><span>{$t("Pair Napstr for music")}</span></button>
       {/if}
+    {/if}
     </header>
 
     <div class="app-content">
     {#if error}<button class="error-banner" onclick={() => (error = '')}>{$t(error)}<span>×</span></button>{/if}
     {#if notice}<button class="notice-banner" onclick={() => (notice = '')}>{$t(notice)}<span>×</span></button>{/if}
 
-    {#if activeTab === 'music'}
+    {#if standalone && pending.size}
+      <div class="progress-note" role="status">{#each pending as [id, name]}
+        {@const transfer = transfers.find(t=>t.fileId===id)}
+        <div><span>{name}</span><b>{transfer?.status || $t('Searching')} {transfer?.progress ? Math.floor(transfer.progress)+'%' : ''}</b></div>
+      {/each}</div>
+    {/if}
+    {#if standalone && activeTab === 'music' && page === 'Home'}
+      <section class="home">
+        <div class="chips"><button class="active" onclick={discover}>{$t("Music")}</button><button onclick={showPodcasts}>{$t("Podcasts")}</button><button onclick={showAudiobooks}>{$t("Audiobooks")}</button></div>
+        <div class="shortcuts">
+          <button onclick={() => { void navigate('Your Library'); showLikedTracks(); }}><i>♥</i>{$t("Liked music")}</button>
+          <button onclick={() => navigate('Your Library')}><i>↓</i>{$t("Downloads")}</button>
+          {#each recent.slice(0,4) as track}
+            <button onclick={() => activateTrack(track,recent)}><TrackArtwork {track} /><span>{title(track)}</span></button>
+          {/each}
+        </div>
+        {#snippet shelf(heading:string, items:RemoteTrack[])}
+          <h2>{$t(heading)}</h2>
+          <div class="shelf">
+            {#each items.slice(0,15) as track (track.fileId)}
+              <button onclick={() => activateTrack(track,items)}>
+                <TrackArtwork {track} />
+                <strong>{title(track)}</strong><small>{artist(track)}</small>
+              </button>
+            {/each}
+          </div>
+        {/snippet}
+        {#if recent.length}{@render shelf('Recently played',recent)}{/if}
+        {#if picks.length}{@render shelf('More from your artists',picks)}{/if}
+        {#if discovery.length}
+          {@render shelf('Popular on Napstr',discovery)}
+        {:else}
+          <h2>{$t("Popular on Napstr")}</h2>
+          {#if discovering}<div class="shelf placeholders" aria-label={$t("Loading…")}><i></i><i></i><i></i></div>
+          {:else}<button class="retry" onclick={discover}>{discoveryError || $t('No tracks found')} {$t('Reconnect')} ↻</button>{/if}
+        {/if}
+        <h2>{$t("Explore genres")}</h2>
+        <div class="genres">{#each ['Rock','Jazz','Electronic','Folk','Soundtrack','Punk'] as term}
+          <button onclick={() => navigate('Search', term)}>{$t(term)}<i></i></button>
+        {/each}</div>
+        {#if tracks.length}{@render shelf('On this device',tracks)}{/if}
+      </section>
+    {:else if activeTab === 'music'}
+      {#if standalone}<h1 class="page-title">{$t(page)}</h1>{/if}
+      {#if !standalone || page === 'Search'}
       <section class="search-area">
         <form onsubmit={(event) => { event.preventDefault(); event.currentTarget.querySelector('input')?.blur(); void searchTracks(); }}>
           <span>⌕</span><input bind:value={query} placeholder={status.streamOnly ? $t("Search Napstr’s music") : $t("Search your music and Nostr")} aria-label={$t("Search tracks")} />
@@ -1365,14 +1542,27 @@
         <div class="chips"><button class:active={showingLikedMusic} onclick={showLikedTracks}>{$t("♥ Liked")}</button>{#each musicChips as chip}<button class:active={!showingLikedMusic && query.toLocaleLowerCase() === chip.toLocaleLowerCase()} onclick={() => selectChip(chip)}>{$t(chip)}</button>{/each}</div>
       </section>
 
+      {:else}
+        <div class="chips collections">
+          <button class:active={!playlist && !showingLikedMusic} onclick={() => navigate('Your Library')}>{$t("Downloads")}</button>
+          <button class:active={showingLikedMusic} onclick={() => {playlist='';showLikedTracks();}}>{$t("♥ Liked")}</button>
+          {#each lists as list}<button class:active={playlist===list.name} onclick={()=>openList(list)}>{list.name}</button>{/each}
+        </div>
+      {/if}
       <section class="library-heading">
-        <div><p>{showingLikedMusic ? $t("FAVOURITES") : query ? $t("SEARCH RESULTS") : $t("YOUR NAPSTR")}</p><h1>{showingLikedMusic ? $t("Liked music") : query ? query : $t("Your music")}</h1></div>
+        {#if standalone}
+        <div><h1>{playlist || (showingLikedMusic ? $t('Liked music') : query || (page === 'Search' ? $t('Search the Napstr network') : $t('Downloads')))}</h1></div>
+        {:else}<div><p>{showingLikedMusic ? $t("FAVOURITES") : query ? $t("SEARCH RESULTS") : $t("YOUR NAPSTR")}</p><h1>{showingLikedMusic ? $t("Liked music") : query ? query : $t("Your music")}</h1></div>{/if}
         <span>{$t("Tracks: {count}", { count: total })}</span>
       </section>
 
       <section class="track-list" aria-busy={loading || searchingNetwork}>
         {#if loading && tracks.length === 0}<div class="loading-list"><i></i><span>{$t("Asking Napstr…")}</span></div>{/if}
-        {#if !loading && !searchingNetwork && tracks.length === 0}<div class="empty-library"><img src={appIcon} alt="" /><h2>{showingLikedMusic ? $t("No liked tracks yet") : $t("No tracks found")}</h2><p>{showingLikedMusic ? $t("Tap the heart beside a song to keep it here.") : query ? $t("Try different words or clear the search.") : $t("Add music to your Napstr folder on the computer.")}</p></div>{/if}
+        {#if standalone && !loading && !searchingNetwork && !tracks.length && !query && !showingLikedMusic}
+          {#if page === 'Search'}
+            <div class="genres">{#each ['Jazz','Pop','Metal','Electronic','Classical','Ambient'] as term}<button onclick={()=>searchTracks(term)}>{$t(term)}<i></i></button>{/each}</div>
+          {:else}<div class="empty-library"><h2>{playlist ? $t('Empty playlist') : $t('No downloads yet')}</h2><p>{playlist ? $t('Use + beside a track to add it here.') : $t('Choose a song to download it over Tor and play it offline.')}</p><button class="retry" onclick={() => navigate('Search')}>{$t("Search")}</button></div>{/if}
+        {:else if !loading && !searchingNetwork && tracks.length === 0}<div class="empty-library"><img src={appIcon} alt="" /><h2>{showingLikedMusic ? $t("No liked tracks yet") : $t("No tracks found")}</h2><p>{showingLikedMusic ? $t("Tap the heart beside a song to keep it here.") : query ? $t("Try different words or clear the search.") : $t("Add music to your Napstr folder on the computer.")}</p></div>{/if}
         {#each tracks as track (track.fileId)}
           <div class:selected={selected?.fileId === track.fileId} class:remote={!track.local} class="track-row">
             <button class="track-open" disabled={status.streamOnly && !track.local} onclick={() => activateTrack(track)}>
@@ -1382,8 +1572,9 @@
                 <small>{artist(track)}{track.album ? ` · ${track.album}` : ''}</small>
                 <span class="track-meta">{readableSize(track.size)}{#if !track.local} · {track.sources.length} {track.sources.length === 1 ? $t("seeder") : $t("seeders")}{/if}</span>
               </span>
-              <span class="track-action">{pending.has(track.fileId) ? '···' : track.local ? '⋮' : status.streamOnly ? $t("Unavailable") : '⇩'}</span>
+              <span class="track-action">{pending.has(track.fileId) ? '···' : track.local ? (standalone ? '▶' : '⋮') : status.streamOnly ? $t("Unavailable") : '⇩'}</span>
             </button>
+            {#if standalone}<button class="like-button" aria-label={$t("Add to playlist")} onclick={() => {playlistTrack=track; newName=''; playlistDialog.showModal();}}>+</button>{/if}
             <button class:liked={isTrackLiked(track)} class="like-button" onclick={() => toggleTrackLike(track)} aria-label={$t(isTrackLiked(track) ? 'Unlike {p0}' : 'Like {p0}', { p0: title(track) })}>{isTrackLiked(track) ? '♥' : '♡'}</button>
           </div>
         {/each}
@@ -1509,20 +1700,35 @@
     </div>
 
     <nav class="app-nav" aria-label={$t("Napstrfy navigation")}>
+      {#if standalone}
+        {#each ['Home','Search','Your Library'] as label,index}
+          {@const active = activeTab==='music' && page===label}
+          <button class:active aria-current={active?'page':undefined} onclick={() => navigate(label as Page)}>
+            <svg width="25" height="25" viewBox="0 0 24 24" fill={active && !index ? 'currentColor' : 'none'} stroke="currentColor" stroke-width={active?2.5:2} stroke-linecap="round" stroke-linejoin="round">
+              {#if !index}<path d="M3 10 12 3 21 10V21H15V14H9V21H3Z"/>
+              {:else if index===1}<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>
+              {:else}<path d="M4 4v16M9 4v16M14 5l6 14"/>{/if}
+            </svg>{$t(label)}
+          </button>
+        {/each}
+      {:else}
       <button class:active={activeTab === 'music'} aria-current={activeTab === 'music' ? 'page' : undefined} onclick={() => (activeTab = 'music')}><span aria-hidden="true">♫</span>{$t("Music")}</button>
       <button class:active={activeTab === 'podcasts'} aria-current={activeTab === 'podcasts' ? 'page' : undefined} onclick={showPodcasts}><span aria-hidden="true">◉</span>{$t("Podcasts")}</button>
       <button class:active={activeTab === 'audiobooks'} aria-current={activeTab === 'audiobooks' ? 'page' : undefined} onclick={showAudiobooks}><span aria-hidden="true">▥</span>{$t("Audiobooks")}</button>
       <button onclick={showPairing}><span aria-hidden="true">⚙</span>{$t("Settings")}</button>
+      {/if}
     </nav>
 
-    <section class:empty={activeMedia === 'music' ? !current : !currentPodcast} class="now-playing">
+    <section class:expanded class:empty={activeMedia === 'music' ? !current : !currentPodcast} class="now-playing">
       <div class="player-backdrop" aria-hidden="true"><span style:background-image={playerArtwork ? `url(${JSON.stringify(playerArtwork)})` : undefined}></span></div>
+      {#if standalone && expanded}<button class="collapse" onclick={()=>expanded=false}>⌄　{$t("Now playing")}</button>{/if}
       <div class="player-content">
       {#if activeMedia === 'podcast' && currentPodcast}
         {#if currentPodcast.image}<img class="podcast-player-art" src={currentPodcast.image} alt="" />{:else}<div class="empty-art">◉</div>{/if}
       {:else if current}<TrackArtwork track={current} large lookup onartworkchange={(url) => { currentArtwork = url; }} />{:else}<div class="empty-art">♪</div>{/if}
+      {#if standalone && !expanded}<button class="expand" aria-label={$t("Open player")} onclick={()=>expanded=true}></button>{/if}
       <div class="now-copy"><strong>{activeMedia === 'podcast' && currentPodcast ? currentPodcast.title : current ? title(current) : $t("Choose something to play")}</strong><small>{activeMedia === 'podcast' && currentPodcast ? currentPodcast.feedTitle : current ? artist(current) : $t("Music and podcasts, wherever you are")}</small></div>
-      <div class="timeline"><input aria-label={$t("Playback position")} type="range" min="0" max={displayedDuration || 0} step="0.1" value={currentTime} oninput={(event) => seek(Number(event.currentTarget.value))} disabled={!canSeek} /><span>{clock(currentTime)} / {displayedDuration ? `${duration ? '' : '≈ '}${clock(displayedDuration)}` : '—'}</span></div>
+      <div class="timeline" style:--played={`${displayedDuration ? 100*currentTime/displayedDuration : 0}%`}><input aria-label={$t("Playback position")} type="range" tabindex={standalone && !expanded ? -1 : 0} min="0" max={displayedDuration || 0} step="0.1" value={currentTime} oninput={(event) => seek(Number(event.currentTarget.value))} disabled={!canSeek} /><span>{clock(currentTime)} / {displayedDuration ? `${duration ? '' : '≈ '}${clock(displayedDuration)}` : '—'}</span></div>
       <div class="player-buttons">
         <button onclick={() => moveTrack(-1)} disabled={activeMedia !== 'music' || playerQueue.length < 2 || (playMode === 'random' && randomHistoryIndex <= 0)} aria-label={$t("Previous track")}>|◀</button>
         <button class="seek-button" onclick={() => skipSeconds(-15)} disabled={!canSeek} aria-label={$t("Back 15 seconds")} title={$t("Back 15 seconds")}><SeekIcon /></button>
@@ -1535,15 +1741,33 @@
           title={$t(playerLiked ? 'Unlike {p0}' : 'Like {p0}', { p0: playerLikeTitle || '' })}>{playerLiked ? '♥' : '♡'}</button>
         <button class="mode-button" class:active={activeMedia === 'music'} onclick={cyclePlayMode} disabled={activeMedia !== 'music'} aria-label={$t(playModeDetails().label)} title={$t(playModeDetails().label)}><span aria-hidden="true">{playModeDetails().icon}</span><span class="mode-label">{$t(playModeDetails().label)}</span></button>
       </div>
+      {#if standalone && expanded && activeMedia==='music'}
+        <div class="queue"><h2>{$t("Queue")}</h2>{#each playerQueue as item,i}
+          <button class:active={playerIndex===i} onclick={()=>activateTrack(item,playerQueue)}>{title(item)} · {artist(item)}</button>
+        {/each}</div>
+      {/if}
       <label class="volume">{$t("Volume")} <input aria-label={$t("Volume")} type="range" min="0" max="1" step="0.02" value={volume} oninput={(event) => setVolume(Number(event.currentTarget.value))} /></label>
       </div>
     </section>
   </main>
 {/if}
 
+<dialog bind:this={playlistDialog} class="pairing-dialog">
+  <h2>{$t("Add to playlist")}</h2>
+  {#each lists as list}<button class="list-option" onclick={()=>changeList(list.name)}>{list.items.some(t=>t.fileId===playlistTrack?.fileId)?'✓ ': '+ '}{list.name}</button>{/each}
+  <form onsubmit={e=>{e.preventDefault();changeList(newName.trim());}}>
+    <input aria-label={$t("Playlist name")} placeholder={$t("New playlist")} maxlength="48" bind:value={newName}/>
+    <div class="dialog-actions"><button type="button" onclick={()=>playlistDialog.close()}>{$t("Cancel")}</button><button disabled={!newName.trim() || lists.some(l=>l.name===newName.trim())}>{$t("Create")}</button></div>
+  </form>
+</dialog>
 <dialog bind:this={pairingDialog} class="pairing-dialog" aria-labelledby="pairing-heading">
   <h2 id="pairing-heading">{$t("Settings")}</h2>
-  {#if status.paired}
+  {#if standalone}
+    <LanguageSelect />
+    <h3>{$t("Standalone mode")}</h3>
+    <p>{$t("This phone searches Nostr and downloads over Tor. Only verified files are played. This device does not seed.")}</p>
+    <button class="list-option" onclick={()=>{pairingDialog.close();activeTab='music';pairScreen=true;}}>{$t("Connect with a pairing code")}</button>
+  {:else if status.paired}
   <LanguageSelect />
   <h3>{$t("Your Napstr connection")}</h3>
   <p class="connected-name">{status.desktopName || 'Napstr'}</p>

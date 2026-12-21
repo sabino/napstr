@@ -36,6 +36,9 @@ chrono = { version = "0.4", default-features = false }
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2.4.5"
 
+[target.'cfg(target_os = "android")'.dependencies]
+napstr-standalone = { path = "../../standalone" }
+
 # Narrow iOS fixes; see vendor/README.md for provenance and patch details.
 [patch.crates-io]
 hickory-resolver = { path = "vendor/hickory-resolver-0.26.1" }

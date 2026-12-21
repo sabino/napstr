@@ -1764,7 +1764,24 @@ fn cached_entries_in(app_data: &Path) -> Result<Vec<CachedRemoteAudio>, String> 
     Ok(cached)
 }
 
+#[cfg(target_os = "android")]
+impl AppState {
+    async fn standalone(&self) -> Result<Option<&napstr_standalone::Node>, String> {
+        if self.remote.desktop.read().await.is_some() {
+            return Ok(None);
+        }
+        self.node
+            .get_or_try_init(|| {
+                napstr_standalone::Node::open(self.remote.app_data.join("standalone"))
+            })
+            .await
+            .map(Some)
+    }
+}
+
 struct AppState {
+    #[cfg(target_os = "android")]
+    node: tokio::sync::OnceCell<napstr_standalone::Node>,
     remote: Arc<RemoteClient>,
     media: Arc<MediaServer>,
     podcasts: Arc<PodcastStore>,
@@ -1772,6 +1789,18 @@ struct AppState {
 
 #[tauri::command]
 async fn companion_status(state: State<'_, AppState>) -> Result<CompanionStatus, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        return Ok(CompanionStatus {
+            stream_only: false,
+            paired: false,
+            connected: true,
+            desktop_name: String::new(),
+            endpoint_id: "standalone".into(),
+            library_revision: node.revision(),
+            error: String::new(),
+        });
+    }
     Ok(state.remote.status().await)
 }
 
@@ -1796,6 +1825,14 @@ async fn remote_library(
     limit: usize,
     state: State<'_, AppState>,
 ) -> Result<LibraryPage, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        let rows = node.library(&query).await;
+        return Ok(LibraryPage {
+            total: rows.len(),
+            tracks: rows.into_iter().skip(offset).take(limit.min(200)).collect(),
+        });
+    }
     match state
         .remote
         .request(ClientRequest::Library {
@@ -1812,6 +1849,17 @@ async fn remote_library(
 
 #[tauri::command]
 async fn cached_library(state: State<'_, AppState>) -> Result<OfflineLibrary, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        let tracks = node.library("").await;
+        return Ok(OfflineLibrary {
+            total: tracks.len(),
+            tracks,
+            paired: false,
+            stream_only: false,
+            desktop_name: String::new(),
+        });
+    }
     state.remote.offline_library().await
 }
 
@@ -1820,6 +1868,10 @@ async fn reconcile_audio_cache(
     protected_file_ids: Vec<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    if state.standalone().await?.is_some() {
+        return Ok(true);
+    }
     let protected = protected_file_ids
         .into_iter()
         .filter(|file_id| validate_file_id(file_id).is_ok())
@@ -1835,6 +1887,10 @@ async fn remote_available(
     file_ids: Vec<String>,
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        return Ok(node.available(file_ids).await);
+    }
     state.remote.available_file_ids(file_ids).await
 }
 
@@ -1843,6 +1899,10 @@ async fn remote_search(
     query: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<RemoteTrack>, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        return node.search(&query).await;
+    }
     match state
         .remote
         .request(ClientRequest::Search { query })
@@ -1858,6 +1918,10 @@ async fn remote_audiobooks(
     query: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<RemoteAudiobook>, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        return node.books(&query, None).await;
+    }
     match state
         .remote
         .request(ClientRequest::Audiobooks { query })
@@ -1875,6 +1939,26 @@ async fn remote_audiobook_library(
     limit: usize,
     state: State<'_, AppState>,
 ) -> Result<AudiobookLibraryPage, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        let books = node.books(&query, None).await?;
+        return Ok(AudiobookLibraryPage {
+            total: books.len(),
+            audiobooks: books
+                .into_iter()
+                .skip(offset)
+                .take(limit.min(200))
+                .map(|book| RemoteAudiobookSummary {
+                    audiobook_id: book.audiobook_id,
+                    title: book.title,
+                    author: book.author,
+                    narrator: book.narrator,
+                    total_size: book.total_size,
+                    chapter_count: book.chapters.len(),
+                })
+                .collect(),
+        });
+    }
     match state
         .remote
         .request(ClientRequest::AudiobookLibrary {
@@ -1914,6 +1998,15 @@ async fn remote_audiobook(
     audiobook_id: String,
     state: State<'_, AppState>,
 ) -> Result<RemoteAudiobook, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        return node
+            .books("", Some(&audiobook_id))
+            .await?
+            .into_iter()
+            .find(|b| b.audiobook_id == audiobook_id)
+            .ok_or("Audiobook unavailable".into());
+    }
     match state
         .remote
         .request(ClientRequest::Audiobook {
@@ -1979,6 +2072,12 @@ async fn remote_download(
     destination_folder: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        return node
+            .download(file_id, source_pubkeys, destination_folder)
+            .await;
+    }
     match state
         .remote
         .request(ClientRequest::RequestDownload {
@@ -1995,6 +2094,10 @@ async fn remote_download(
 
 #[tauri::command]
 async fn remote_transfers(state: State<'_, AppState>) -> Result<Vec<RemoteTransfer>, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        return node.transfers().await;
+    }
     match state.remote.request(ClientRequest::Transfers).await? {
         ServerResponse::Transfers { transfers } => Ok(transfers),
         response => Err(unexpected_response(&response)),
@@ -2007,6 +2110,16 @@ async fn cache_remote_audio(
     library_visible: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<CachedAudio, String> {
+    #[cfg(target_os = "android")]
+    if let Some(node) = state.standalone().await? {
+        let (track, path) = node.playback(&track.file_id).await?;
+        let url = state.media.url(&track)?;
+        state
+            .media
+            .insert(MediaEntry::completed(track.clone(), path.clone(), path))
+            .await;
+        return Ok(CachedAudio { track, url });
+    }
     state
         .remote
         .cache_audio(track, state.media.clone(), library_visible.unwrap_or(true))
@@ -2020,6 +2133,10 @@ async fn prefetch_remote_audio(
     library_visible: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if state.standalone().await?.is_some() {
+        return Ok(());
+    }
     validate_file_id(&after_file_id)?;
     validate_cache_track(&track)?;
     let key = (after_file_id.clone(), track.file_id.clone());
@@ -2304,6 +2421,8 @@ pub fn run() {
                 .map_err(|error| error.to_string())?;
             let podcasts = PodcastStore::new(&app_data)?;
             app.manage(AppState {
+                #[cfg(target_os = "android")]
+                node: tokio::sync::OnceCell::new(),
                 remote: RemoteClient::new(app_data),
                 media: MediaServer::start()?,
                 podcasts,

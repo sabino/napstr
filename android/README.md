@@ -1,3 +1,5 @@
+> **Android fork** · [Standalone mode](STANDALONE.md) is the default. The pairing instructions below are optional.
+
 # Napstrfy
 
 Napstr's companion player for Android, iOS, Windows, Linux, and macOS.

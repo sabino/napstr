@@ -38,7 +38,7 @@ test('Android configuration replaces template and stale launcher icons without r
     for (const file of files) {
       assert.deepEqual(await readFile(join(resources, file)), await readFile(join(icons, file)), file);
     }
-    assert.match(await readFile(join(resources, 'values/strings.xml'), 'utf8'), /Napstrfy/);
+    assert.match(await readFile(join(resources, 'values/strings.xml'), 'utf8'), />Napstr</);
     assert.match(await readFile(join(resources, 'mipmap-anydpi-v26/ic_launcher.xml'), 'utf8'), /@mipmap\/ic_launcher_foreground/);
     assert.match(await readFile(join(main, 'AndroidManifest.xml'), 'utf8'), /android:icon="@mipmap\/ic_launcher"/);
   }

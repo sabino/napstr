@@ -262,8 +262,7 @@ async fn service(
     tasks.spawn(network::inbox(
         client.clone(),
         config.keys.public_key(),
-        server,
-        onion.onion.clone(),
+        Some((server, onion.onion.clone())),
         downloads.clone(),
     ));
     let state = config.data_dir.join(format!(

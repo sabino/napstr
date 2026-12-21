@@ -1,3 +1,5 @@
+> **Android fork** · See [standalone mode and APK build instructions](android/STANDALONE.md) for direct Nostr discovery and Tor downloads.
+
 <img width="300" height="100" alt="napstr-logo-small" src="https://github.com/user-attachments/assets/83c9ccea-3241-4fce-a7cf-16c83629484b" />
 
 <img height="400" alt="image" src="https://github.com/user-attachments/assets/95b4d9f8-a844-49e1-ba9a-6dd003c8acd3" />

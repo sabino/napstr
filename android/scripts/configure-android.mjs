@@ -149,6 +149,8 @@ if (process.env.NAPSTRFY_ANDROID_RELEASE_SIGNING === '1') {
     );
   }
 }
+// Preserve Tauri's JNI namespace and install beside upstream Napstrfy.
+gradle = gradle.replace('applicationId = "net.napstr.nostrfy"', 'applicationId = "pro.sabino.napstr"');
 await writeFile(gradlePath, gradle);
 await writeFile(
   resolve(xmlDirectory, 'data_extraction_rules.xml'),
@@ -171,3 +173,6 @@ await writeFile(
 </data-extraction-rules>
 `,
 );
+
+const strings = resolve(main, 'res/values/strings.xml');
+await writeFile(strings, (await readFile(strings, 'utf8')).replaceAll('Napstrfy', 'Napstr'));

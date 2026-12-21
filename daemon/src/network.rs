@@ -121,8 +121,7 @@ fn request(gift: UnwrappedGift, receiver: PublicKey) -> Option<(PublicKey, Strin
 pub async fn inbox(
     client: Client,
     receiver: PublicKey,
-    server: Arc<Server>,
-    onion: String,
+    seeder: Option<(Arc<Server>, String)>,
     downloads: Arc<crate::downloads::Downloads>,
 ) -> Result<(), String> {
     let mut notifications = client.notifications();
@@ -161,6 +160,7 @@ pub async fn inbox(
             }
             _ => {}
         }
+        let Some((server, onion)) = &seeder else { continue };
         let Some((sender, request_id, file_id)) = request(gift, receiver) else {
             continue;
         };
@@ -171,7 +171,7 @@ pub async fn inbox(
         }
         seen.insert(key, now() + 20 * 60);
         let response = match server
-            .offer(request_id.clone(), file_id.clone(), sender.to_hex(), &onion)
+            .offer(request_id.clone(), file_id.clone(), sender.to_hex(), onion)
             .await
         {
             Ok(offer) => Signal::Offer {

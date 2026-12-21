@@ -7,6 +7,7 @@ import { languages, untranslatedStatuses } from '../shared/i18n/core.js';
 
 const root = new URL('../', import.meta.url);
 const dynamicKeys = [
+  'Your Library', 'More from your artists', 'On this device',
   'Downloads', 'Shared', 'Settings', 'Trollbox', 'Napstrfy', 'All audio', 'All audiobooks', 'local catalogue',
   'Local', 'Tor connected', 'Tor failed', 'Tor connecting', 'Tor unavailable', 'Ready', 'Waiting',
   'Rock', 'Soundtrack', 'Punk', 'Folk', 'Upbeat', 'Comedy', 'News', 'True Crime', 'Society & Culture',
