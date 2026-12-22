@@ -28,7 +28,8 @@ class RetroPlayer(
     private var pause:ImageButton?=null
     private var codec:TextView?=null
     private var radio:TextView?=null
-    private var trackTime:TextView?=null
+    private var saveButton:ImageButton?=null
+    private var lastSaveLabel=""
     private var wasPlaying:Boolean?=null
     private val faders=mutableListOf<Fader>()
     private val tracks get()=if(Core.queue.isEmpty())Core.library.ifEmpty{Core.trending} else Core.queue
@@ -156,7 +157,7 @@ class RetroPlayer(
         keys.put(transportKey(R.drawable.ic_skip_forward,"Next"){step(1)},0,45,1f)
         keys.put(View(ctx),6,1)
         keys.put(ui.icon(R.drawable.ic_list_music,"Queue",s.ink,true){openQueue()},0,44,1f)
-        keys.put(ui.icon(R.drawable.ic_download,"Download",s.ink,true){download()},0,44,1f)
+        saveButton=keys.put(ui.icon(R.drawable.ic_download,"Download",s.ink,true){download()},0,44,1f)
         state=unit.put(ui.text("",12,true,s.accent,true).apply{setBackgroundColor(s.display);setOnClickListener{stats()}},MATCH,33)
 
         val eq=ui.col().apply{background=ui.frame();pad(6,3)}
@@ -183,7 +184,10 @@ class RetroPlayer(
         val list=c.put(ui.col().apply{background=ui.frame();pad(7,4)})
         titleBar(list,"NAPSTR PLAYLIST")
         val rows=trackRows(list,false)
-        fit(c,rows,56)
+        // In landscape these four shortcuts duplicate the permanent navigation
+        // and leave too little room for even one complete playlist row.
+        fit(c,rows,if(sideBySide)44 else 56)
+        if(sideBySide)return
         val actions=list.put(ui.row(),MATCH,48)
         actions.put(actions.key("ADD"){navigate(1)},0,40,1f)
         actions.put(actions.key("LIBRARY"){navigate(2)},0,40,1.4f)
@@ -252,7 +256,7 @@ class RetroPlayer(
         }
         keys.put(ui.icon(R.drawable.ic_volume_2,"Mute",s.ink){service?.let{it.gain=if(it.gain==0f)Core.prefs.getFloat("gain",1f)else 0f}},44,44)
         if(wide)keys.put(rail(true),117,46)else keys.put(rail(true),0,46,1f)
-        keys.put(ui.icon(R.drawable.ic_download,"Download",s.ink){download()},44,44)
+        saveButton=keys.put(ui.icon(R.drawable.ic_download,"Download",s.ink){download()},44,44)
         val modes=if(wide)keys else foot.put(ui.row().apply{pad(4,2)},MATCH,52)
         val weight=if(wide)0f else 1f
         val width=if(wide)86 else 0
@@ -272,7 +276,27 @@ class RetroPlayer(
             seek.progress=if(total>0)(pos*10000/total).toInt() else 0
         }
         if(!s.wave)state.text=feedback
-        trackTime?.text="Total Time: "+clock(total)
+        val item=if(s.wave)Core.current else song
+        val label=when{
+            item==null->"Downloads"
+            item.podcast.isNotBlank()->"Like"
+            item.id in Core.pending->"Saving"
+            Core.library.any{it.id==item.id}->"Remove download"
+            else->"Download"
+        }
+        if(lastSaveLabel!=label){
+            lastSaveLabel=label
+            saveButton?.apply{
+                contentDescription=label
+                isEnabled=label!="Saving"
+                setImageResource(when(label){
+                    "Remove download"->R.drawable.ic_circle_check
+                    "Saving"->R.drawable.ic_clock_3
+                    "Like"->R.drawable.ic_heart
+                    else->R.drawable.ic_download
+                })
+            }
+        }
         val format=service?.format
         val kb=if(format!=null&&format.bitrate>0)"${format.bitrate/1000} kbps" else song?.format.orEmpty()
         codec?.text=kb

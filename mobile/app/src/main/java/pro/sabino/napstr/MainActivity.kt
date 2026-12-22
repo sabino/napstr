@@ -132,6 +132,7 @@ class MainActivity:Activity() {
         Core.prefs.edit().putString("skin",skin.name).apply()
         root=ui.col()
         root.background=when {
+            s.classic->android.graphics.drawable.ColorDrawable(s.bg)
             s.wave->ui.grad(s.trim,s.bg,s.bg)
             s.amp->ui.grad(s.top,s.bg)
             else->ui.grad(s.top,s.bg,s.bg)
@@ -193,7 +194,7 @@ class MainActivity:Activity() {
                 {if(Core.current!=null)toggle() else if(availableQueue().isNotEmpty())play(availableQueue(),0) else navigate(1)},
                 ::stats,::queue,::navigate,
                 {val t=Core.current
-                    if(t!=null && t.podcast.isEmpty())Core.download(t)else browse("Downloads")})
+                    if(t!=null)saveOrLike(t)else browse("Downloads")})
             shell=WaveWindow(ui,root,center,deck,::navigate,::queue,
                 {Core.current?.let{options(it)}?:menu()},::stats)
         }else{
@@ -218,7 +219,7 @@ class MainActivity:Activity() {
     private fun setPage(){
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken,0)
         val n=page
-        titleLabel?.text=when(n){0->if(category=="Guide")"Media Guide" else category;1->"Search";2->"Media Library";else->"Now Playing"}
+        titleLabel?.text=(if(wide)"Napstr Media   ·   " else "") + when(n){0->if(category=="Guide")"Media Guide" else category;1->"Search";2->"Media Library";else->"Now Playing"}
         filters()
         if(s.wave){shell?.page(n);render();return}
         nav.removeAllViews()
@@ -279,7 +280,7 @@ class MainActivity:Activity() {
                     {if(track!=null)options(track)else menu()},
                     {if(current!=null)toggle() else if(list.isNotEmpty()) play(list,0) else navigate(1)},
                     ::stats,::queue,::navigate,
-                    {if(track!=null && track.podcast.isEmpty())Core.download(track)else navigate(2)})
+                    {if(track!=null)saveOrLike(track)else browse("Downloads")})
                 deck.build(scroll())
                 retroPlayer=deck
                 frame()
@@ -409,7 +410,7 @@ class MainActivity:Activity() {
                     androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
                         this,10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                 }
-                row.put(v,0,MATCH,weights.getValue(cat))
+                row.put(v,0,MATCH,if(cols==3)1f else weights.getValue(cat))
             }
         }
         markFilter()
@@ -470,7 +471,7 @@ class MainActivity:Activity() {
         val field=textField("Artist, album or track",browser.draft){find(it)}
         val input=field.getChildAt(0) as EditText
         val clear=ui.icon(R.drawable.ic_x,"Clear search",s.fg,s.retro){find("")}
-        field.addView(clear,1,LinearLayout.LayoutParams(dp(44),dp(46)))
+        field.addView(clear,1,LinearLayout.LayoutParams(dp(44),dp(46)).apply{marginStart=dp(5)})
         clear.visibility=if(browser.draft.isBlank())View.GONE else View.VISIBLE
         input.doAfterTextChanged{
             browser.draft=it.toString()
@@ -489,7 +490,10 @@ class MainActivity:Activity() {
             listOf("Rock","Jazz","Blues","Electronic","Dance","Pop").forEach{g->
                 genres.put(ui.key(g){find(g)},WRAP,48);genres.put(View(this),s.gap,1)
             }
-            if(Core.trending.isEmpty())c.put(ui.key(if(Core.discovering)"Searching Nostr…" else "Retry catalogue"){Core.discover();refreshSearch()})
+            if(Core.trending.isEmpty()){
+                val retry=c.put(ui.row().apply{pad(8,5)})
+                retry.put(ui.key(if(Core.discovering)"Searching Nostr…" else "Retry catalogue"){Core.discover();refreshSearch()},MATCH,48)
+            }
         }else{
             val label=browser.status.ifBlank{"Searching Nostr…"}
             c.put(ui.text(label,13,false,s.dim).apply{pad(13,0);setOnClickListener{find(browser.query)}},MATCH,34)
@@ -500,7 +504,8 @@ class MainActivity:Activity() {
             actions.put(View(this),8,1)
             actions.put(ui.key("Browse music"){find("")},0,48,1f)
         }
-        trackList(c,if(browser.query.isBlank())Core.trending else browser.results)
+        val suggestions=(Core.trending+Core.library+Core.collection("recent")).distinctBy{it.id}
+        trackList(c,if(browser.query.isBlank())suggestions else browser.results)
     }
 
     private fun library(){
@@ -897,6 +902,9 @@ class MainActivity:Activity() {
         for(n in listOf(15,30,45,60,0))action(if(n==0)"Turn off" else "$n minutes",R.drawable.ic_timer){
             if(service==null)note("Start playback first") else {service?.timer(n);note(if(n==0)"Timer off" else "Stopping in $n minutes")}
         }
+    }
+    private fun saveOrLike(t:Song){
+        if(t.podcast.isBlank())Core.download(t) else like(t)
     }
     private fun saved(t:Song)=Core.library.any{it.id==t.id}
     private fun like(t:Song){

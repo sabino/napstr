@@ -70,3 +70,23 @@ Keep loopback URLs private. Android permits cleartext only for 127.0.0.1.
 ## Themes
 
 Open **☰ → Themes**. See the [offline editor and file format](themes/README.md) to build and exchange custom themes. The Winamp player includes ten PCM equalizer bands, a preamp and presets. The equalizer is off by default. When enabled it stays active across themes until switched off.
+
+## Browsing and responsive layouts in 0.5
+
+The shared section bar stays in the same position when switching between
+Downloads, Liked, Playlists, Recent, Podcasts and Audiobooks. Home (Media
+Guide in the Media Player layout) returns to discovery. Search results and
+in-flight requests survive rotation. The system Back action returns from a
+show or book to its listing.
+
+Podcasts opens the selected country's Apple Podcasts directory. Search within
+the directory is optional. Audiobooks combines active Napstr books with a
+separate LibriVox catalogue. Public episodes and LibriVox chapters stream
+directly over HTTPS, not over the peer network. They can be liked and added to
+playlists. Offline Download is for Napstr tracks.
+
+The Media Player layout keeps navigation, status, seeking and playback on
+screen while changing views. The wide layout also keeps the queue alongside
+the current page. Narrow screens put the queue beside Now Playing and expose
+it from the navigation rail elsewhere. Compact landscape views center and
+bound menus. Theme files can adjust the rail width and playlist share.
