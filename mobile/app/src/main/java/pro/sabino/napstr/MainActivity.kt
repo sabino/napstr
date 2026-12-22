@@ -242,6 +242,7 @@ class MainActivity:Activity() {
             actions.put(ui.key(label){when(label){"Podcasts"->podcasts();"Audiobooks"->books();else->{category=label;navigate(2)}}},WRAP,46)
             actions.put(View(this),if(s.classic)5 else s.gap,1)
         }
+        if(s.gap>0)c.put(View(this),MATCH,s.gap)
         shelf(c,"Recently played",Core.collection("recent"))
         shelf(c,"Popular on Napstr",Core.trending)
         if(Core.trending.isEmpty())c.put(ui.key(if(Core.discovering)"Searching Nostr…" else "Retry Nostr"){Core.discover();render()})

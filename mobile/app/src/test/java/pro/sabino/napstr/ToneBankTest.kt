@@ -19,6 +19,11 @@ class ToneBankTest {
         dest.flip()
         return ShortArray(xs.size).also {dest.asShortBuffer().get(it)}
     }
+    @Test fun sharedEmptyBufferDoesNotSelfCopy(){
+        val empty=ByteBuffer.allocateDirect(0)
+        ToneBank(44100,2).apply(empty,empty)
+        assertEquals(0,empty.position())
+    }
     @Test fun flatAndBypassAreExact(){
         val input=samples(1000)
         assertArrayEquals(input,filter(input,null))

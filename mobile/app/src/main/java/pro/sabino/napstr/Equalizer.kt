@@ -65,6 +65,7 @@ class ToneBank(val rate:Int,val channels:Int) {
         }.map{Band(Tone.bands[it],gains[it+1],rate,channels)}.toTypedArray()
     }
     fun apply(input:ByteBuffer,out:ByteBuffer) {
+        if(!input.hasRemaining())return
         if(pre==1.0 && filters.isEmpty()){out.put(input);return}
         var ch=0
         while(input.remaining()>=2){
@@ -85,6 +86,8 @@ class ToneProcessor:BaseAudioProcessor(){
         bank=if(inputAudioFormat.channelCount>0)ToneBank(inputAudioFormat.sampleRate,inputAudioFormat.channelCount) else null
     }
     override fun queueInput(input:ByteBuffer){
+        // Media3 can pass its shared EMPTY_BUFFER while draining.
+        if(!input.hasRemaining())return
         val output=replaceOutputBuffer(input.remaining()).order(ByteOrder.nativeOrder())
         val current=bank
         if(current!=null){

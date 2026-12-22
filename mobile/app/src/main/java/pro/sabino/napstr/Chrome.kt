@@ -16,7 +16,7 @@ abstract class Surface:Drawable(){
     override fun draw(canvas:Canvas) {
         w=bounds.width().toFloat();h=bounds.height().toFloat()
         if(w<1 || h<1)return
-        d=canvas.density.coerceAtLeast(160)/160f
+        d=android.content.res.Resources.getSystem().displayMetrics.density
         canvas.save()
         canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
         paint(canvas)
