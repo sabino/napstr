@@ -338,3 +338,96 @@ audio { display: none; }
 .standalone .now-playing:not(.expanded) .play-main { background:none; color:white; font-size:22px; }
 .standalone .now-playing:not(.expanded) .timeline { padding-top:5px; }
 .standalone .now-playing:not(.expanded) .timeline input { appearance:none; background:linear-gradient(to right,white var(--played),#ffffff45 var(--played)); }
+
+/* Music controls and catalogue */
+.standalone .app-header {justify-content:flex-start; gap:14px; padding-block:12px 6px}
+.standalone .settings-icon {margin-inline-start:auto}
+.profile-button,.deck button,.sheet button {border:0;background:none;color:inherit;display:flex;align-items:center;justify-content:center;padding:0;min-height:42px;min-width:42px}
+.standalone .profile-button {background:#ffffff18; border-radius:50%;width:40px}
+.standalone .shortcuts i {display:grid;place-items:center}
+.standalone .like-button {display:grid;place-items:center;min-height:44px}
+.standalone .saved-icon,.standalone .lit,.sheet .active {color:var(--accent,#b6acff)}
+.standalone .track-action,.saved-icon {display:flex;align-items:center}
+.tile {position:relative;flex:none}
+.tile .tile-menu {position:absolute;bottom:0;right:-5px;width:32px;height:44px;display:grid;place-items:center;color:#ccc}
+.tile strong,.tile small {padding-inline-end:24px}
+.home .artists button {width:112px;text-align:center}
+.artists .artwork {border-radius:50%}
+.home .chart-title {display:flex;align-items:center;gap:10px;justify-content:space-between;margin:24px 0 0}
+.home .chart-title h2 {margin:0}
+.chart-title select {color:white;background:#302d41;border:none;border-radius:18px;padding:8px 13px;font:600 13px inherit;max-width:44%}
+.chart-source {margin:4px 0 14px;color:#aaa9b7;font-size:12px}
+.chart-rail {display:grid;grid-auto-flow:column;grid-auto-columns:min(83vw,390px);grid-template-rows:repeat(5,62px);column-gap:18px;overflow:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin-inline:-16px;padding-inline:16px;scroll-padding-inline:16px}
+.chart-rail button {display:grid;grid-template-columns:50px 20px minmax(0,1fr) 22px;align-items:center;gap:10px;scroll-snap-align:start}
+.chart-rail img {width:50px;height:50px;object-fit:cover;border-radius:5px}
+.chart-rail b {color:#c2b8ff;font-size:15px;text-align:center}
+.chart-rail strong,.chart-rail small,.sheet small,.sheet strong,.deck strong,.deck .caption span,.deck .caption div button,.queue-line span {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.chart-rail small,.sheet small {font-size:13px;color:#b1b0bc;margin-top:4px}
+.chart-rail svg {color:#b3b1bd}
+.sheet {--accent:#b7abff; margin:auto auto 0;padding:16px 20px 24px;background:linear-gradient(#292830,#17171b 340px);color:white;width:min(100vw,540px);max-width:100%;max-height:87dvh;border:0;border-radius:20px 20px 0 0;overscroll-behavior:contain}
+.sheet::backdrop {background:#000a}
+.sheet::before {content:'';display:block;width:38px;height:4px;background:#aaa9b5;margin:0 auto 16px;border-radius:5px}
+.sheet header,.sheet .timer,.sheet .queue-line {display:flex;align-items:center;gap:14px}
+.sheet header {padding-bottom:16px;border-bottom:1px solid #ffffff20;margin-bottom:6px}
+.sheet header div:not(.artwork),.sheet header strong,.sheet .queue-line span {min-width:0;flex:1}
+.sheet header>button {margin-inline-start:auto}
+.sheet>button,.sheet .timer,.sheet .queue-line button:first-child {width:100%;justify-content:flex-start;gap:16px;text-align:start;font-size:16px;min-height:54px;overflow:hidden}
+.sheet button:active {background:#ffffff10}
+.sheet svg,.sheet .artwork {flex:none}
+.sheet button>svg,.timer>svg {color:#c2c1ca}
+.sheet .timer {gap:10px;font-size:14px}
+.sheet .timer button {color:var(--accent);font-weight:650;margin-inline-start:auto}
+.sheet .queue-line button {min-width:0;flex:1;padding:7px 0}
+.sheet .queue-line button+button {flex:0 0 42px}
+.sheet .queue-line .artwork {width:46px;height:46px}
+.artist-view header .artwork {width:84px;height:84px;border-radius:50%}
+.artist-view>button {margin:8px 0}
+.artist-view p {color:#c2b8ff;font-size:14px}
+.deck {position:fixed;z-index:6;bottom:69px;left:8px;right:8px;background:hsl(var(--tone) 36% 23%);border-radius:7px;padding:7px 9px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 26px #0006}
+.deck .cover .artwork {width:44px;height:44px;box-shadow:none}
+.deck .caption {min-width:0;flex:1;display:flex;align-items:center;gap:8px}
+.deck .caption>div,.deck .artist-card span {flex:1;min-width:0}
+.deck .caption strong {font-size:14px;font-weight:700}
+.deck .caption span {font-size:12px;margin-top:3px;color:#ddd}
+.deck .expand {inset:0 114px 0 0}
+.deck:not(.open) .scrub {height:2px;position:absolute;inset:auto 7px 0;background:#ffffff38}
+.deck:not(.open) .scrub i {display:block;width:var(--played);height:100%;background:white}
+.deck .transport,.deck .utilities,.deck header,.deck .scrub>div {display:flex;align-items:center;justify-content:space-between;direction:ltr}
+.deck.open {z-index:12;inset:0;display:block;overflow:auto;overscroll-behavior:contain;background:linear-gradient(160deg,hsl(var(--tone) 37% 34%),#1b1828 72%,#101013);padding:8px 6.5vw 40px;border-radius:0}
+body:has(.deck.open) {overflow:hidden}
+.deck header {margin-inline:-9px;text-align:center}
+.deck header>div {min-width:0}
+.deck header small {font-size:10px;text-transform:uppercase;letter-spacing:.15em}
+.deck header strong {font-size:13px;margin-top:2px}
+.deck.open .cover .artwork {width:min(87vw,43dvh);height:min(87vw,43dvh);margin:clamp(16px,4dvh,50px) auto clamp(22px,5dvh,56px);border-radius:9px;box-shadow:0 14px 35px #0004}
+.deck.open .caption strong {font-size:clamp(21px,6vw,30px);letter-spacing:-.04em}
+.deck.open .caption span,.deck.open .caption div button {font-size:16px;text-align:start;min-height:27px;max-width:100%;color:#ddd}
+.deck.open .scrub {margin:10px 0 9px}
+.deck.open .scrub input {width:100%;height:26px;appearance:none;background:transparent;margin:0;display:block}
+.deck.open .scrub input::-webkit-slider-runnable-track {border-radius:5px;height:4px;background:linear-gradient(to right,#fff var(--played),#ffffff42 var(--played))}
+.deck.open .scrub input::-webkit-slider-thumb {appearance:none;width:12px;height:12px;background:white;border-radius:50%;margin-top:-4px}
+.deck.open .scrub>div,.deck .utilities span {color:#d2d0db;font-size:11px;font-variant-numeric:tabular-nums}
+.deck.open .transport,.deck .utilities {margin-inline:-8px}
+.deck.open .main-control {width:66px;height:66px;border-radius:50%;background:white;color:#111}
+.deck button:disabled {opacity:.45}
+.deck .utilities {margin-top:14px;gap:6px}
+.deck .utilities span {margin-inline-end:auto}
+.deck .artist-card {width:100%;background:#ffffff0e;text-align:start;padding:14px;border-radius:10px;gap:14px;margin-top:18px}
+.deck .artist-card .artwork {border-radius:50%;flex:none}
+.deck .artist-card small {display:block;color:#bcb7c8;margin-bottom:4px}
+.deck .stream-error {color:#ffd6d6;overflow-wrap:anywhere}
+.spinning {animation:spin .9s linear infinite}
+@media(min-width:650px){.deck.open {padding-inline:max(20px,calc(50vw - 240px))}}
+.home .weekly h2 {margin-bottom:4px}
+.weekly .rank-cover {position:relative;aspect-ratio:1;overflow:hidden;border-radius:6px;background:repeating-radial-gradient(circle at 90% 0%,#fff1 0 2px,transparent 3px 9px),linear-gradient(135deg,hsl(var(--rank-hue) 72% 60%),#211933)}
+.rank-cover img {width:100%;height:100%;object-fit:cover}
+.rank-cover b {position:absolute;inset:auto 0 0;padding:24px 12px 8px;font-size:28px;letter-spacing:-.05em;background:linear-gradient(transparent,#000a)}
+.weekly small {margin-top:4px}
+.deck header .collapse {width:42px;flex:none}
+.deck header>div {flex:1;max-width:calc(100% - 96px)}
+.deck header small {white-space:nowrap}
+.deck header strong {text-align:center}
+.deck header>button:last-child {flex:none}
+.sheet .artwork {position:relative}
+.sheet .artwork .sleeve {display:block;width:100%;height:100%;color:#fffb}
+.sheet .artwork .fallback {display:none}

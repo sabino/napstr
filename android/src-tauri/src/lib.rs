@@ -207,6 +207,8 @@ struct PodcastEpisodeBuilder {
 }
 
 struct MediaEntry {
+    #[cfg(target_os = "android")]
+    stream: Option<napstr_standalone::Progress>,
     track: RemoteTrack,
     final_path: PathBuf,
     temporary_path: PathBuf,
@@ -219,6 +221,8 @@ struct MediaEntry {
 impl MediaEntry {
     fn completed(track: RemoteTrack, final_path: PathBuf, temporary_path: PathBuf) -> Arc<Self> {
         Arc::new(Self {
+            #[cfg(target_os = "android")]
+            stream: None,
             received: AtomicU64::new(track.size),
             complete: AtomicBool::new(true),
             track,
@@ -231,6 +235,8 @@ impl MediaEntry {
 
     fn downloading(track: RemoteTrack, final_path: PathBuf, temporary_path: PathBuf) -> Arc<Self> {
         Arc::new(Self {
+            #[cfg(target_os = "android")]
+            stream: None,
             track,
             final_path,
             temporary_path,
@@ -438,6 +444,10 @@ async fn stream_cached_audio(
     start: u64,
     end: u64,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if let Some(rx) = entry.stream.clone() {
+        return napstr_standalone::stream_range(rx,socket,start,end).await;
+    }
     let mut offset = start;
     let mut file = loop {
         let changed = entry.changed.notified();
@@ -2093,6 +2103,33 @@ async fn remote_download(
 }
 
 #[tauri::command]
+async fn music_chart(country: String, state: State<'_,AppState>) -> Result<serde_json::Value,String> {
+    if country == "global" {
+        let url = reqwest::Url::parse("https://api.listenbrainz.org/1/stats/sitewide/recordings?range=week&count=20").unwrap();
+        let bytes = state.podcasts.get_bounded(url,512*1024,"ListenBrainz").await?;
+        return serde_json::from_slice(&bytes).map_err(|e|e.to_string());
+    }
+    if !matches!(country.as_str(),"br"|"us"|"gb"|"de"|"fr"|"jp"|"mx"|"in"|"pt"|"ar"|"ca"|"au"|"es"|"kr") {
+        return Err("Unsupported chart region".into());
+    }
+    let url = format!("https://rss.marketingtools.apple.com/api/v2/{country}/music/most-played/25/songs.json");
+    let bytes=state.podcasts.get_bounded(reqwest::Url::parse(&url).unwrap(),512*1024,"Apple Music").await?;
+    serde_json::from_slice(&bytes).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+async fn saved_tracks(state: State<'_,AppState>, remove: Option<String>) -> Result<Vec<String>,String> {
+    #[cfg(target_os = "android")]
+    if let Some(node)=state.standalone().await? {
+        if let Some(id)=remove { node.unpin(&id).await?; }
+        return Ok(node.saved_ids().await);
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (state,remove);
+    Err("Standalone mode required".into())
+}
+
+#[tauri::command]
 async fn remote_transfers(state: State<'_, AppState>) -> Result<Vec<RemoteTransfer>, String> {
     #[cfg(target_os = "android")]
     if let Some(node) = state.standalone().await? {
@@ -2112,12 +2149,14 @@ async fn cache_remote_audio(
 ) -> Result<CachedAudio, String> {
     #[cfg(target_os = "android")]
     if let Some(node) = state.standalone().await? {
-        let (track, path) = node.playback(&track.file_id).await?;
+        let sources = track.sources.iter().map(|s|s.pubkey.clone()).collect();
+        let (mut resolved, path, progress) = node.stream(track.file_id,sources).await?;
+        resolved.sources = track.sources;
+        let track = resolved;
         let url = state.media.url(&track)?;
-        state
-            .media
-            .insert(MediaEntry::completed(track.clone(), path.clone(), path))
-            .await;
+        let mut entry=MediaEntry::completed(track.clone(), path.clone(), path);
+        Arc::get_mut(&mut entry).unwrap().stream=progress;
+        state.media.insert(entry).await;
         return Ok(CachedAudio { track, url });
     }
     state
@@ -2449,6 +2488,8 @@ pub fn run() {
             podcast_playback_url,
             remote_download,
             remote_transfers,
+            saved_tracks,
+            music_chart,
             cache_remote_audio,
             prefetch_remote_audio
         ])

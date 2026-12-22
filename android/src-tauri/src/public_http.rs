@@ -129,7 +129,18 @@ pub(crate) fn podcast_http_client(
 }
 
 fn client_builder(request_timeout: Duration, read_timeout: Duration) -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+    let client = reqwest::Client::builder();
+    // This Tauri app does not install the Android JNI platform verifier.
+    // Use the same public WebPKI roots as the Nostr WebSocket transport.
+    #[cfg(target_os = "android")]
+    let client = {
+        let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        client.tls_backend_preconfigured(config)
+    };
+    client
         .https_only(true)
         // Proxies can resolve destinations themselves and bypass our resolver.
         .no_proxy()

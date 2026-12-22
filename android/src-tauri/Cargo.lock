@@ -4557,6 +4557,7 @@ dependencies = [
  "tauri-plugin-barcode-scanner",
  "tauri-plugin-os",
  "tokio",
+ "webpki-roots 1.0.9",
 ]
 
 [[package]]

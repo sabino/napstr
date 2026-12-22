@@ -4,6 +4,7 @@
 mod audio;
 #[path = "../../daemon/src/downloads.rs"]
 mod downloads;
+pub use downloads::Progress;
 #[path = "../../daemon/src/library.rs"]
 mod library;
 #[allow(dead_code)]
@@ -11,10 +12,12 @@ mod library;
 mod network;
 #[path = "../../src-tauri/src/protocol.rs"]
 mod protocol;
+mod range;
 #[allow(dead_code)]
 #[path = "../../daemon/src/server.rs"]
 mod server;
 mod tor;
+pub use range::stream_range;
 
 mod mobile {
     use crate::library::SharedFile;
@@ -75,6 +78,9 @@ pub struct Node {
     discovery: OnceCell<()>,
     inbox: OnceCell<()>,
     tor: Arc<tor::TorManager>,
+    catalogue: RwLock<Vec<(std::time::Instant, RemoteTrack)>>,
+    cache: PathBuf,
+    retention: tokio::sync::Mutex<()>,
 }
 
 impl Node {
@@ -95,6 +101,8 @@ impl Node {
             .await
             .map_err(|e| e.to_string())??;
         let library = Arc::new(RwLock::new(files));
+        let cache = data.join("temporary");
+        fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
         let keys = identity(&data)?;
         let key = keys.public_key();
         let client = Client::builder()
@@ -109,6 +117,9 @@ impl Node {
             downloads::Downloads::new(client.clone(), tor.clone(), root, &data, library.clone())?;
         Ok(Self {
             relays: RELAYS.iter().map(|s| s.to_string()).collect(),
+            catalogue: RwLock::new(Vec::new()),
+            cache,
+            retention: tokio::sync::Mutex::new(()),
             client,
             key,
             library,
@@ -155,10 +166,21 @@ impl Node {
             .read()
             .await
             .values()
+            .filter(|f| !self.cache.join(&f.file_id).exists())
             .map(mobile::local)
             .filter(|t| mobile::matches_query(query, t))
             .collect()
     }
+    pub async fn saved_ids(&self) -> Vec<String> {
+        self.library
+            .read()
+            .await
+            .keys()
+            .filter(|id| !self.cache.join(id).exists())
+            .cloned()
+            .collect()
+    }
+
     pub async fn available(&self, ids: Vec<String>) -> Vec<String> {
         let files = self.library.read().await;
         ids.into_iter()
@@ -183,6 +205,12 @@ impl Node {
             row.local = files.contains_key(&row.file_id);
         }
         rows.sort_by_key(|t| std::cmp::Reverse(t.sources.len()));
+        // A recent, signature-checked hit saves a second relay round trip.
+        let mut catalogue = self.catalogue.write().await;
+        catalogue.retain(|(time, _)| time.elapsed() < Duration::from_secs(90));
+        catalogue.extend(rows.iter().cloned().map(|t| (std::time::Instant::now(), t)));
+        let excess = catalogue.len().saturating_sub(600);
+        catalogue.drain(..excess);
         Ok(rows)
     }
     pub async fn books(
@@ -226,17 +254,154 @@ impl Node {
             .await?;
         Ok(())
     }
+    // An absent marker means retained. Existing downloads stay pinned after upgrade.
+    async fn mark(&self, id: &str, retain: bool) -> Result<(), String> {
+        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Invalid file ID".into());
+        }
+        let _guard = self.retention.lock().await;
+        let marker = self.cache.join(id);
+        if retain {
+            match fs::remove_file(marker) {
+                Ok(()) => {
+                    self.downloads.revision.fetch_add(1, Ordering::SeqCst);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.to_string()),
+            }
+        } else {
+            fs::write(marker, []).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub async fn unpin(&self, id: &str) -> Result<(), String> {
+        if !self.library.read().await.contains_key(id) {
+            return Err("Track not available".into());
+        }
+        self.mark(id, false).await?;
+        self.downloads.revision.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    pub async fn prune(&self, keep: &str, limit: u64) -> Result<(), String> {
+        let _guard = self.retention.lock().await;
+        let mut files = self.library.write().await;
+        let mut temporary = Vec::new();
+        let mut used = 0;
+        for (id, file) in files.iter() {
+            if let Ok(meta) = fs::metadata(self.cache.join(id)) {
+                used += file.size;
+                if id != keep {
+                    temporary.push((meta.modified().ok(), id.clone()));
+                }
+            }
+        }
+        temporary.sort();
+        for (_, id) in temporary {
+            if used <= limit {
+                break;
+            }
+            let file = &files[&id];
+            fs::remove_file(&file.path).map_err(|e| e.to_string())?;
+            used -= file.size;
+            files.remove(&id);
+            let _ = fs::remove_file(self.cache.join(&id));
+        }
+        Ok(())
+    }
+
+    pub async fn stream(
+        &self,
+        id: String,
+        sources: Vec<String>,
+    ) -> Result<(RemoteTrack, PathBuf, Option<Progress>), String> {
+        self.prune(&id, 512 * 1024 * 1024).await?;
+        if let Ok((track, path)) = self.playback(&id).await {
+            if self.cache.join(&id).exists() {
+                let _ = fs::File::options()
+                    .write(true)
+                    .open(self.cache.join(&id))
+                    .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            }
+            return Ok((track, path, None));
+        }
+        if !self
+            .downloads
+            .transfers()?
+            .iter()
+            .any(|t| t.file_id == id && !t.status.starts_with("Failed:") && t.status != "Complete")
+        {
+            self.mark(&id, false).await?;
+        }
+        self.fetch(id.clone(), sources, None).await.or_else(|e| {
+            if e.contains("already in the local library") {
+                Ok(String::new())
+            } else {
+                Err(e)
+            }
+        })?;
+        tokio::time::timeout(Duration::from_secs(240), async {
+            loop {
+                if let Ok((track, path)) = self.playback(&id).await {
+                    return Ok((track, path, None));
+                }
+                if let Some((track, rx)) = self.downloads.stream(&id)? {
+                    let path = rx.borrow().path.clone();
+                    return Ok((track, path, Some(rx)));
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .map_err(|_| "Stream timed out".to_string())?
+    }
+
     pub async fn download(
         &self,
         id: String,
         sources: Vec<String>,
         folder: Option<String>,
     ) -> Result<String, String> {
-        self.start_inbox().await?;
+        self.mark(&id, true).await?;
+        if self.library.read().await.contains_key(&id) {
+            return Ok(id);
+        }
+        self.fetch(id, sources, folder).await
+    }
+
+    async fn fetch(
+        &self,
+        id: String,
+        sources: Vec<String>,
+        folder: Option<String>,
+    ) -> Result<String, String> {
         let tor = self.tor.clone();
         tokio::spawn(async move {
             let _ = tor.client().await;
         });
+        self.start_inbox().await?;
+        if folder.is_none() {
+            if let Some((_, track)) = self
+                .catalogue
+                .read()
+                .await
+                .iter()
+                .rev()
+                .find(|(time, t)| t.file_id == id && time.elapsed() < Duration::from_secs(90))
+            {
+                let peers: Vec<_> = track
+                    .sources
+                    .iter()
+                    .filter(|peer| sources.contains(&peer.pubkey))
+                    .take(3)
+                    .map(|peer| peer.pubkey.clone())
+                    .collect();
+                if !peers.is_empty() {
+                    return self.downloads.enqueue(track.clone(), peers, None);
+                }
+            }
+        }
         self.downloads.request(id, sources, folder).await
     }
 }
@@ -268,6 +433,25 @@ mod tests {
         assert!(second.playback(&tracks[0].file_id).await.is_ok());
         assert!(second.discovery.get().is_none());
     }
+    #[tokio::test]
+    async fn evicts_only_unpinned_streams() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().to_owned();
+        fs::create_dir(data.join("music")).unwrap();
+        fs::write(data.join("music/music.wav"), library::test_wav()).unwrap();
+        let node = Node::open(data.clone()).await.unwrap();
+        let id = node.saved_ids().await.pop().unwrap();
+        node.unpin(&id).await.unwrap();
+        assert!(node.library("").await.is_empty());
+        assert!(node.stream(id.clone(), vec![]).await.is_ok());
+        node.download(id.clone(), vec![], None).await.unwrap();
+        node.prune("", 0).await.unwrap();
+        assert!(node.playback(&id).await.is_ok());
+        node.unpin(&id).await.unwrap();
+        node.prune("", 0).await.unwrap();
+        assert!(node.playback(&id).await.is_err());
+    }
+
     #[tokio::test]
     #[ignore = "live read-only public catalogue"]
     async fn live_search() {

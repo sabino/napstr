@@ -173,3 +173,15 @@ export function invalidateArtwork(track: RemoteTrack, url: string) {
 export function artworkHue(fileId: string) {
   return Number.parseInt(fileId.slice(0, 6) || '5632aa', 16) % 360;
 }
+
+type ArtistInfo = {name: string; country?: string; area?: {name: string}; tags?: {name:string;count:number}[]};
+export async function artistInfo(name:string) {
+  const data = await search<{artists?:ArtistInfo[]}>('artist', 'artist:' + JSON.stringify(name), () => true);
+  const exact = data.artists?.filter(a => normalize(a.name) === normalize(name));
+  if (exact?.length !== 1) return null;
+  const artist = exact[0];
+  return {
+    area: artist.area?.name || artist.country || '',
+    tags: (artist.tags || []).filter(t=>t.count>0).sort((a,b)=>b.count-a.count).slice(0,5).map(t=>t.name)
+  };
+}

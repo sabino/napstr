@@ -45,7 +45,18 @@ struct Pending {
     offers: mpsc::Sender<Offer>,
 }
 
+// Each attempt has its own channel. A closed channel without a verified
+// final state is a failed stream, never a continuation from a second peer.
+#[derive(Clone)]
+pub struct Buffer {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub verified: bool,
+}
+pub type Progress = tokio::sync::watch::Receiver<Buffer>;
+
 pub struct Downloads {
+    live: Mutex<HashMap<String, Progress>>,
     client: Client,
     tor: Arc<TorManager>,
     root: PathBuf,
@@ -86,6 +97,7 @@ impl Downloads {
             tor,
             root,
             state_path,
+            live: Mutex::new(HashMap::new()),
             library,
             jobs: Mutex::new(jobs),
             pending: Mutex::new(HashMap::new()),
@@ -182,7 +194,7 @@ impl Downloads {
         self.enqueue(track, verified_sources, destination)
     }
 
-    fn enqueue(
+    pub(crate) fn enqueue(
         &self,
         track: RemoteTrack,
         sources: Vec<String>,
@@ -300,6 +312,9 @@ impl Downloads {
                     .await
                     .unwrap_or_else(|_| Err("Download timed out".into()))
             };
+            if let Ok(mut live) = self.live.lock() {
+                live.remove(&job.id);
+            }
             self.pending
                 .lock()
                 .map_err(|_| "Download request lock failed")?
@@ -391,6 +406,21 @@ impl Downloads {
         Err(error)
     }
 
+    pub fn stream(&self, file_id: &str) -> Result<Option<(RemoteTrack, Progress)>, String> {
+        let jobs = self.jobs.lock().map_err(|_| "Queue unavailable")?;
+        let Some(job) = jobs.values().find(|job| job.track.file_id == file_id) else {
+            return Err("Transfer not found".into());
+        };
+        if job.status.starts_with("Failed:") {
+            return Err(job.status.clone());
+        }
+        let live = self.live.lock().map_err(|_| "Stream unavailable")?;
+        Ok(live
+            .get(&job.id)
+            .filter(|rx| rx.borrow().bytes > 0 && rx.has_changed().is_ok())
+            .map(|rx| (job.track.clone(), rx.clone())))
+    }
+
     fn progress(&self, id: &str, progress: f64, status: &str) {
         if let Ok(mut jobs) = self.jobs.lock() {
             if let Some(job) = jobs.get_mut(id) {
@@ -454,6 +484,15 @@ impl Downloads {
             .map_err(|e| e.to_string())?;
         let mut output =
             tokio::fs::File::from_std(temporary.as_file().try_clone().map_err(|e| e.to_string())?);
+        let (progress, rx) = tokio::sync::watch::channel(Buffer {
+            path: temporary.path().to_owned(),
+            bytes: 0,
+            verified: false,
+        });
+        self.live
+            .lock()
+            .map_err(|_| "Stream unavailable")?
+            .insert(job.id.clone(), rx);
         let mut remaining = job.track.size;
         let mut hash = Sha256::new();
         let mut buffer = vec![0; 256 * 1024];
@@ -472,6 +511,13 @@ impl Downloads {
                 .map_err(|e| e.to_string())?;
             hash.update(&buffer[..count]);
             remaining -= count as u64;
+            // Make the next range visible only after the write is complete.
+            // Keep the last byte back until both hash and format checks pass.
+            let written = job.track.size - remaining;
+            if remaining > 0 && (written >= 32 * 1024 || written >= job.track.size / 4) {
+                output.flush().await.map_err(|e| e.to_string())?;
+                progress.send_modify(|state| state.bytes = written);
+            }
             self.progress(
                 &job.id,
                 (job.track.size - remaining) as f64 * 100.0 / job.track.size as f64,
@@ -489,6 +535,7 @@ impl Downloads {
             return Err("Download directory changed".into());
         }
         let path = persist_audio(temporary, &directory, &job.track.filename)?;
+        let final_path = path.clone();
         let file = crate::library::SharedFile {
             protocol: "napstr/1",
             file_id: job.track.file_id.clone(),
@@ -514,6 +561,11 @@ impl Downloads {
             .write()
             .await
             .insert(file.file_id.clone(), file);
+        progress.send_replace(Buffer {
+            path: final_path,
+            bytes: job.track.size,
+            verified: true,
+        });
         self.revision.fetch_add(1, Ordering::SeqCst);
         let _ = timeout(Duration::from_secs(10), async {
             write_frame(stream, &ClientFrame::TransferComplete).await?;
@@ -554,7 +606,7 @@ impl Downloads {
                 display_name: event.pubkey.to_hex()[..12].into(),
             };
             if let Some(existing) = tracks.get_mut(&track.file_id) {
-                if !existing.sources.contains(&source) {
+                if existing.size == track.size && !existing.sources.contains(&source) {
                     existing.sources.push(source);
                 }
             } else {

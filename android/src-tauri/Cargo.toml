@@ -38,6 +38,7 @@ tauri-plugin-barcode-scanner = "2.4.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
 napstr-standalone = { path = "../../standalone" }
+webpki-roots = "1"
 
 # Narrow iOS fixes; see vendor/README.md for provenance and patch details.
 [patch.crates-io]

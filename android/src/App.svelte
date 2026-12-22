@@ -19,6 +19,162 @@
   import appIcon from '../src-tauri/icons/icon.png';
   import type { AudiobookLibraryPage, CachedAudio, CompanionStatus, LibraryPage, PodcastDownload, PodcastEpisode, PodcastFeed, RemoteAudiobook, RemoteAudiobookSummary, RemoteTrack, RemoteTransfer } from './lib/types';
 
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
+  import CircleCheck from '@lucide/svelte/icons/circle-check';
+  import CirclePlus from '@lucide/svelte/icons/circle-plus';
+  import Shuffle from '@lucide/svelte/icons/shuffle';
+  import SkipBack from '@lucide/svelte/icons/skip-back';
+  import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+  import Pause from '@lucide/svelte/icons/pause';
+  import Play from '@lucide/svelte/icons/play';
+  import SkipForward from '@lucide/svelte/icons/skip-forward';
+  import Repeat1 from '@lucide/svelte/icons/repeat-1';
+  import Repeat from '@lucide/svelte/icons/repeat';
+  import ListPlus from '@lucide/svelte/icons/list-plus';
+  import ListMusic from '@lucide/svelte/icons/list-music';
+  import CircleArrowDown from '@lucide/svelte/icons/circle-arrow-down';
+  import UserRound from '@lucide/svelte/icons/user-round';
+  import Disc3 from '@lucide/svelte/icons/disc-3';
+  import Clock3 from '@lucide/svelte/icons/clock-3';
+  import X from '@lucide/svelte/icons/x';
+  import Search from '@lucide/svelte/icons/search';
+  import Settings from '@lucide/svelte/icons/settings';
+  import Heart from '@lucide/svelte/icons/heart';
+  import Podcast from '@lucide/svelte/icons/podcast';
+  import BookOpen from '@lucide/svelte/icons/book-open';
+  import Menu from '@lucide/svelte/icons/menu';
+  import { artistInfo } from './lib/artwork';
+  let options: HTMLDialogElement;
+  let artistPanel: HTMLDialogElement;
+  let queuePanel: HTMLDialogElement;
+  let profilePanel: HTMLDialogElement;
+  let choice = $state<RemoteTrack|null>(null);
+  let featured = $state<RemoteTrack|null>(null);
+  let bio = $state<Awaited<ReturnType<typeof artistInfo>>>(null);
+  let saved = $state(new Set<string>());
+  let chart = $state<{name:string;artistName:string;artworkUrl100:string;genres:{name:string}[]}[]>([]);
+  type Recording = {track_name:string;artist_name:string;listen_count:number;caa_release_mbid?:string};
+  let weekly=$state<Recording[]>([]);
+  let weekLabel=$state('');
+  let retryTrack=$state(false);
+
+  async function loadWeekly() {
+    const key='napstr-weekly';
+    let previous;
+    try { previous=JSON.parse(localStorage.getItem(key)||'null'); } catch {}
+    try {
+      if (!previous || Date.now()-previous.at>3600000) {
+        const {payload}=await invoke<{payload:{recordings:Recording[];from_ts:number;to_ts:number}}>('music_chart',{country:'global'});
+        if (!Array.isArray(payload.recordings)) return;
+        previous={payload,at:Date.now()};
+        try {localStorage.setItem(key,JSON.stringify(previous));}catch{}
+      }
+    } catch { if (!previous) return; }
+    if (!previous?.payload?.recordings) return;
+    weekly=previous.payload.recordings.filter((r:Recording)=>r.artist_name && r.track_name && Number.isFinite(r.listen_count));
+    const short=(ts:number)=>new Date(ts*1000).toLocaleDateString($locale,{month:'short',day:'numeric',timeZone:'UTC'});
+    weekLabel=short(previous.payload.from_ts)+' – '+short(previous.payload.to_ts-1);
+  }
+  let chartDate = $state('');
+  let chartBusy = $state(false);
+  const countries = {br:'Brasil',us:'United States',gb:'United Kingdom',pt:'Portugal',ar:'Argentina',mx:'México',ca:'Canada',au:'Australia',fr:'France',de:'Deutschland',es:'España',in:'India',jp:'日本',kr:'한국'};
+  let region = $state('br');
+  let chartVersion = 0;
+  let playVersion = 0;
+  let sleepTimer: number | undefined;
+  let sleepUntil = $state(0);
+  let origin = $state('');
+  let repeatOne = $state(false);
+  const popularArtists = $derived.by(() => {
+    const map = new Map<string,RemoteTrack>();
+    for (const item of discovery) if (item.artist && !map.has(item.artist)) map.set(item.artist,item);
+    return [...map.values()].slice(0,12);
+  });
+  const artistTracks = $derived.by(()=>[...new Map([...discovery,...tracks,...recent].filter(t=>t.artist && t.artist===featured?.artist).map(t=>[t.fileId,t])).values()]);
+  async function refreshSaved(remove?:string) {
+    saved = new Set(await invoke<string[]>('saved_tracks',{remove:remove||null}));
+  }
+  async function toggleDownload(item:RemoteTrack) {
+    options.close();
+    try {
+      if (saved.has(item.fileId)) {
+        await refreshSaved(item.fileId);
+      } else {
+        if (pending.has(item.fileId)) return;
+        pending = new Map(pending).set(item.fileId,item.filename);
+        try {
+          await invoke('remote_download',{fileId:item.fileId,sourcePubkeys:item.sources.map(s=>s.pubkey),destinationFolder:null});
+          await refreshSaved();
+          if (saved.has(item.fileId)) clearPendingDownload(item.fileId);
+          else await refreshTransfers();
+        } catch(e) {clearPendingDownload(item.fileId);throw e;}
+      }
+      if (page!=='Search' && !showingLikedMusic && !playlist) await loadLibrary();
+    } catch(e) {error=String(e);}
+  }
+  async function loadChart(code:string) {
+    const version=++chartVersion;
+    region=code;
+    const key='napstr-chart-'+code;
+    chart=[];chartBusy=true;chartDate='';
+    try {
+      let cached;
+      try {localStorage.setItem('napstr-region',code);cached=JSON.parse(localStorage.getItem(key)||'null');}catch{}
+      if (cached?.feed && Date.now()-cached.at<3600000) {
+        chart=cached.feed.results;chartDate=cached.feed.updated;return;
+      }
+      const {feed}=await invoke<{feed:{results:typeof chart;updated:string}}>('music_chart',{country:code});
+      if (version!==chartVersion || !Array.isArray(feed.results)) return;
+      chart=feed.results.filter(s=>s.name && s.artistName && /^https:\/\/[a-z0-9-]+\.mzstatic\.com\//.test(s.artworkUrl100));
+      chartDate=feed.updated;
+      try {localStorage.setItem(key,JSON.stringify({feed:{results:chart,updated:chartDate},at:Date.now()}));}catch{}
+    } catch { /* The local catalogue stays usable offline. */ }
+    finally {if (version===chartVersion) chartBusy=false;}
+  }
+  function showOptions(t:RemoteTrack) {
+    choice=t;
+    options.showModal();
+  }
+  function addToList(t:RemoteTrack) {
+    options.close();
+    playlistTrack=t;newName='';playlistDialog.showModal();
+  }
+  async function showArtist(t:RemoteTrack) {
+    options.close();
+    featured=t;
+    bio=null;
+    artistPanel.showModal();
+    const details=await artistInfo(t.artist).catch(()=>null);
+    if (featured?.artist===t.artist) bio=details;
+  }
+  function queueNext(t:RemoteTrack) {
+    options.close();
+    if (!current) {void activateTrack(t,[t]);return;}
+    playerQueue.splice(playerIndex+1,0,t);
+    if (playMode==='random') playMode='all';
+    resetRandomOrder();
+    notice=msg('Queue');
+  }
+  function setSleep(minutes:number) {
+    clearTimeout(sleepTimer);
+    sleepUntil=minutes ? Date.now()+minutes*60000 : 0;
+    if (minutes) sleepTimer=window.setTimeout(()=>{playVersion++; caching=false; audio.pause();sleepUntil=0;}, minutes*60000);
+    options.close();
+  }
+  function shuffle() {
+    playMode = playMode==='random'?'all':'random';
+    localStorage.setItem('napstrfy-play-mode',playMode);
+    resetRandomOrder(); syncSystemMedia();
+  }
+  function seekQueue(index:number) {
+    queuePanel.close();
+    playerIndex=index;
+    resetRandomOrder();
+    void playTrack(playerQueue[index]);
+  }
+
   const musicChips = ['Rock', 'Soundtrack', 'Punk', 'Folk', 'Upbeat'];
   const podcastGenres = ['Comedy', 'News', 'True Crime', 'Society & Culture', 'Technology', 'History', 'Business', 'Science', 'Arts', 'Sports', 'Education', 'Music'];
   const likedMusicKey = 'napstrfy-liked-music';
@@ -47,7 +203,7 @@
   let discovering = $state(false);
   let discoveryError = $state('');
   let recent = $state<RemoteTrack[]>([]);
-  let playWhenReady = $state('');
+
   let playlist = $state('');
   let playlistDialog: HTMLDialogElement;
   let playlistTrack = $state<RemoteTrack | null>(null);
@@ -69,6 +225,7 @@
   }
 
   async function navigate(to: Page, term = '') {
+    expanded=false;
     activeTab = 'music';
     page = to;
     playlist = '';
@@ -664,14 +821,14 @@
   }
 
   async function activateTrack(track: RemoteTrack, queueSource = tracks) {
-    playWhenReady = standalone && !track.local ? track.fileId : '';
+    origin=playlist || (showingLikedMusic ? $t('Liked music') : query || $t(page));
     activeMedia = 'music';
     selected = track;
-    if (!track.local) {
+    if (!standalone && !track.local) {
       await requestDownload(track);
       return;
     }
-    const queue = queueSource.filter((item) => item.local);
+    const queue = queueSource.filter((item) => standalone || item.local);
     if (!queue.some(t => t.fileId === track.fileId)) queue.unshift(track);
     playerQueue = queue;
     playerQueueLibraryVisible = true;
@@ -681,7 +838,9 @@
   }
 
   async function playTrack(track: RemoteTrack, libraryVisible = playerQueueLibraryVisible) {
-    if (caching) return;
+    if (caching && !standalone) return;
+    const version=++playVersion;
+    retryTrack=false;
     caching = true;
     resetPlaybackTiming();
     error = '';
@@ -690,11 +849,14 @@
     try {
       audio?.pause();
       const cached = await invoke<CachedAudio>('cache_remote_audio', { track, libraryVisible });
+      if (version!==playVersion) return;
       current = cached.track;
       await tick();
+      if (version!==playVersion) return;
       setPlaybackSource(cached.url);
       audio.volume = volume;
       await audio.play();
+      if (version!==playVersion) return;
       playing = true;
       if (standalone) {
         recent = [cached.track,...recent.filter(t => t.fileId !== cached.track.fileId)].slice(0,20);
@@ -706,7 +868,7 @@
           ? (playerIndex + 1) % playerQueue.length
           : -1;
       const next = nextIndex >= 0 ? playerQueue[nextIndex] : undefined;
-      if (next?.local) {
+      if (!standalone && next?.local) {
         void invoke('prefetch_remote_audio', {
           afterFileId: cached.track.fileId,
           track: next,
@@ -714,11 +876,12 @@
         });
       }
     } catch (nextError) {
+      if (version!==playVersion) return;
+      retryTrack=true;
       playing = false;
       error = msg("Could not play {p0}: {p1}", { p0: title(track), p1: String(nextError) });
     } finally {
-      caching = false;
-      syncSystemMedia();
+      if (version===playVersion) {caching = false; syncSystemMedia();}
     }
   }
 
@@ -832,6 +995,7 @@
         const audiobookId = pendingAudiobooks.get(pendingFileId);
         let local: RemoteTrack | undefined;
         if (standalone && transfer?.status === 'Complete') {
+          await refreshSaved();
           const page = await invoke<LibraryPage>('remote_library', {query: '',offset:0,limit:200});
           local = page.tracks.find(t => t.fileId === pendingFileId);
           if (!local) {
@@ -883,15 +1047,18 @@
         nextAudiobooks.delete(pendingFileId);
         pendingAudiobooks = nextAudiobooks;
         notice = msg("{p0} is ready to play", { p0: title(local) });
-        if (standalone && playWhenReady === pendingFileId && activeMedia === 'music') {
-          await activateTrack(local);
-        }
+
       }
     } catch { /* the next foreground poll retries */ } finally { polling = false; }
   }
 
   function togglePlayer() {
-    playWhenReady = '';
+    if (standalone && retryTrack && current && activeMedia==='music' && !caching) {
+      void playTrack(current);return;
+    }
+    if (standalone && caching && current && activeMedia==='music') {
+      playVersion++; caching=false; audio.pause();current=null;expanded=false;syncSystemMedia();return;
+    }
     if ((!current && !currentPodcast) || caching) return;
     if (audio.paused) audio.play().catch((nextError) => (error = String(nextError)));
     else audio.pause();
@@ -1035,7 +1202,6 @@
   }
 
   async function moveTrack(direction: -1 | 1) {
-    playWhenReady = '';
     if (activeMedia !== 'music' || playerQueue.length < 2) return;
     let next: number;
     if (playMode === 'random') {
@@ -1067,8 +1233,8 @@
     playing = false;
     syncSystemMedia();
     if (activeMedia !== 'music') return;
-    if (playMode === 'once') return;
-    if (playMode === 'repeat') {
+    if (!standalone && playMode === 'once') return;
+    if (standalone ? repeatOne : playMode === 'repeat') {
       audio.currentTime = 0;
       audio.play().catch((nextError) => (error = String(nextError)));
       return;
@@ -1293,7 +1459,7 @@
   }
 
   async function playPodcast(episode: PodcastEpisode) {
-    playWhenReady = '';
+    if (standalone && activeMedia==='music') {playVersion++;caching=false;}
     if (caching) return;
     caching = true;
     resetPlaybackTiming();
@@ -1392,6 +1558,10 @@
       .then(() => {
         if (status.connected) void loadLibrary();
         if (standalone) {
+          void refreshSaved().catch(e=>error=String(e));
+          const country=readStoredPreference('napstr-region')||'br';
+          void loadWeekly();
+          void loadChart(Object.prototype.hasOwnProperty.call(countries,country)?country:'br');
           void discover();
           void invoke<RemoteTransfer[]>('remote_transfers').then(jobs => {
             const restored = new Map(pending);
@@ -1436,7 +1606,7 @@
   });
 </script>
 
-<svelte:head><title>Napstrfy</title></svelte:head>
+<svelte:head><title>{standalone?'Napstr':'Napstrfy'}</title></svelte:head>
 
 {#if statusLoading && !status.paired}
   <main class="pair-screen"><img width="180" src="/napstr-logo-small.png" alt="Napstr" /></main>
@@ -1473,6 +1643,7 @@
   <main class="app-shell" class:standalone class:desktop={!mobile && platform !== ''}>
     <header class="app-header">
       {#if standalone}
+        <button class="profile-button" aria-label={$t("Menu")} onclick={()=>profilePanel.showModal()}><Menu/></button>
         <img class="wordmark" src="/napstr-logo-small.png" alt="Napstr" />
         <button class="settings-icon" aria-label={$t("Settings")} onclick={showPairing}><svg viewBox="0 0 24 24" width="25" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h5m4 0h9M3 18h9m4 0h5M3 12h11m4 0h3"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="14" cy="18" r="2"/></svg></button>
       {:else}
@@ -1499,8 +1670,8 @@
       <section class="home">
         <div class="chips"><button class="active" onclick={discover}>{$t("Music")}</button><button onclick={showPodcasts}>{$t("Podcasts")}</button><button onclick={showAudiobooks}>{$t("Audiobooks")}</button></div>
         <div class="shortcuts">
-          <button onclick={() => { void navigate('Your Library'); showLikedTracks(); }}><i>♥</i>{$t("Liked music")}</button>
-          <button onclick={() => navigate('Your Library')}><i>↓</i>{$t("Downloads")}</button>
+          <button onclick={() => { void navigate('Your Library'); showLikedTracks(); }}><i><Heart fill="currentColor"/></i>{$t("Liked music")}</button>
+          <button onclick={() => navigate('Your Library')}><i><CircleArrowDown/></i>{$t("Downloads")}</button>
           {#each recent.slice(0,4) as track}
             <button onclick={() => activateTrack(track,recent)}><TrackArtwork {track} /><span>{title(track)}</span></button>
           {/each}
@@ -1509,10 +1680,10 @@
           <h2>{$t(heading)}</h2>
           <div class="shelf">
             {#each items.slice(0,15) as track (track.fileId)}
-              <button onclick={() => activateTrack(track,items)}>
+              <div class="tile"><button oncontextmenu={e=>{e.preventDefault();showOptions(track);}} onclick={() => activateTrack(track,items)}>
                 <TrackArtwork {track} />
                 <strong>{title(track)}</strong><small>{artist(track)}</small>
-              </button>
+              </button><button class="tile-menu" aria-label={$t("More options")} onclick={()=>showOptions(track)}><EllipsisVertical size={19}/></button></div>
             {/each}
           </div>
         {/snippet}
@@ -1524,6 +1695,47 @@
           <h2>{$t("Popular on Napstr")}</h2>
           {#if discovering}<div class="shelf placeholders" aria-label={$t("Loading…")}><i></i><i></i><i></i></div>
           {:else}<button class="retry" onclick={discover}>{discoveryError || $t('No tracks found')} {$t('Reconnect')} ↻</button>{/if}
+        {/if}
+        {#if weekly.length}
+          <h2>{$t("Global top tracks")}</h2>
+          <p class="chart-source">{'ListenBrainz'} · {weekLabel}</p>
+          <div class="shelf weekly">
+            {#each weekly as recording,index}
+              <button onclick={()=>navigate('Search',recording.track_name.split(' (')[0])}>
+                <div class="rank-cover" style:--rank-hue={220+index*27}>
+                  {#if recording.caa_release_mbid && /^[a-f0-9-]{36}$/.test(recording.caa_release_mbid)}
+                    <img loading="lazy" alt="" src={`https://coverartarchive.org/release/${recording.caa_release_mbid}/front-250`} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
+                  {/if}
+                  <b>#{index+1}</b>
+                </div>
+                <strong>{recording.track_name}</strong><small>{recording.artist_name}</small>
+                <small class="lit">{$t("Listens: {count}",{count:recording.listen_count})}</small>
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <div class="chart-title"><h2>{$t("Top songs")}</h2>
+          <select aria-label={$t("Region")} value={region} onchange={e=>loadChart(e.currentTarget.value)}>
+            {#each Object.entries(countries) as [code,label]}<option value={code}>{label}</option>{/each}
+          </select>
+        </div>
+        <p class="chart-source">{'Apple Music'} {chartDate ? ' · '+new Date(chartDate).toLocaleDateString() : ''}</p>
+        {#if chart.length}
+          <div class="chart-rail">
+            {#each chart as row,index}
+              <button onclick={()=>navigate('Search',row.name.split(' (')[0])}>
+                <img loading="lazy" src={row.artworkUrl100} alt=""/><b>{index+1}</b>
+                <span><strong>{row.name}</strong><small>{row.artistName} · {row.genres?.[0]?.name || $t("Music")}</small></span><Search size={18}/>
+              </button>
+            {/each}
+          </div>
+        {:else if chartBusy}<p class="chart-source">{$t("Loading…")}</p>
+        {:else}<button class="retry" onclick={()=>loadChart(region)}>{$t("Reconnect")} · {'Apple Music'}</button>{/if}
+        {#if popularArtists.length}
+          <h2>{$t("Artists")}</h2>
+          <div class="shelf artists">{#each popularArtists as person}
+            <button onclick={()=>showArtist(person)}><TrackArtwork track={person}/><strong>{person.artist}</strong></button>
+          {/each}</div>
         {/if}
         <h2>{$t("Explore genres")}</h2>
         <div class="genres">{#each ['Rock','Jazz','Electronic','Folk','Soundtrack','Punk'] as term}
@@ -1565,17 +1777,27 @@
         {:else if !loading && !searchingNetwork && tracks.length === 0}<div class="empty-library"><img src={appIcon} alt="" /><h2>{showingLikedMusic ? $t("No liked tracks yet") : $t("No tracks found")}</h2><p>{showingLikedMusic ? $t("Tap the heart beside a song to keep it here.") : query ? $t("Try different words or clear the search.") : $t("Add music to your Napstr folder on the computer.")}</p></div>{/if}
         {#each tracks as track (track.fileId)}
           <div class:selected={selected?.fileId === track.fileId} class:remote={!track.local} class="track-row">
-            <button class="track-open" disabled={status.streamOnly && !track.local} onclick={() => activateTrack(track)}>
+            <button class="track-open" oncontextmenu={(event)=>{if(standalone){event.preventDefault();showOptions(track);}}} disabled={status.streamOnly && !track.local} onclick={() => activateTrack(track)}>
               <TrackArtwork {track} />
               <span class="track-copy">
                 <strong>{title(track)}</strong>
                 <small>{artist(track)}{track.album ? ` · ${track.album}` : ''}</small>
                 <span class="track-meta">{readableSize(track.size)}{#if !track.local} · {track.sources.length} {track.sources.length === 1 ? $t("seeder") : $t("seeders")}{/if}</span>
               </span>
+              {#if standalone}
+                <span class="saved-icon">{#if saved.has(track.fileId)}<CircleArrowDown size={18}/>{:else if pending.has(track.fileId)}<LoaderCircle size={18} class="spinning"/>{/if}</span>
+              {:else}
               <span class="track-action">{pending.has(track.fileId) ? '···' : track.local ? (standalone ? '▶' : '⋮') : status.streamOnly ? $t("Unavailable") : '⇩'}</span>
+              {/if}
             </button>
-            {#if standalone}<button class="like-button" aria-label={$t("Add to playlist")} onclick={() => {playlistTrack=track; newName=''; playlistDialog.showModal();}}>+</button>{/if}
+            {#if standalone}
+              <button class="like-button" onclick={()=>toggleTrackLike(track)} aria-label={$t(isTrackLiked(track)?'Unlike {p0}':'Like {p0}',{p0:title(track)})}>
+                {#if isTrackLiked(track)}<CircleCheck class="lit" size={22}/>{:else}<CirclePlus size={22}/>{/if}
+              </button>
+              <button class="like-button" aria-label={$t("More options")} onclick={()=>showOptions(track)}><EllipsisVertical size={21}/></button>
+            {:else}
             <button class:liked={isTrackLiked(track)} class="like-button" onclick={() => toggleTrackLike(track)} aria-label={$t(isTrackLiked(track) ? 'Unlike {p0}' : 'Like {p0}', { p0: title(track) })}>{isTrackLiked(track) ? '♥' : '♡'}</button>
+            {/if}
           </div>
         {/each}
         {#if searchingNetwork && (!loading || tracks.length > 0)}<div class="loading-list network-search-status" role="status"><i></i><span>{$t("Searching")}…</span></div>{/if}
@@ -1719,6 +1941,62 @@
       {/if}
     </nav>
 
+    {#if standalone && activeMedia==='music' && current}
+      {@const song = current}
+      {@const downloaded = saved.has(song.fileId)}
+      <section class="deck" class:open={expanded} style:--tone={parseInt(song.fileId.slice(0,6),16)%360}>
+        {#if expanded}
+          <header>
+            <button class="collapse" aria-label={$t("Now playing")} onclick={()=>expanded=false}><ChevronDown size={30}/></button>
+            <div><small>{$t("Now playing")}</small><strong>{origin || 'Napstr'}</strong></div>
+            <button aria-label={$t("More options")} onclick={()=>showOptions(song)}><EllipsisVertical/></button>
+          </header>
+        {/if}
+        <div class="cover"><TrackArtwork track={song} large onartworkchange={(url)=>currentArtwork=url}/></div>
+        <div class="caption">
+          <div><strong>{title(song)}</strong>
+            {#if expanded && song.artist}<button onclick={()=>showArtist(song)}>{artist(song)}</button>{:else}<span>{artist(song)}</span>{/if}
+          </div>
+          <button class:lit={playerLiked} aria-label={$t(playerLiked?'Unlike {p0}':'Like {p0}',{p0:title(song)})} onclick={()=>toggleTrackLike(song)}>
+            {#if playerLiked}<CircleCheck size={expanded?30:23}/>{:else}<CirclePlus size={expanded?30:23}/>{/if}
+          </button>
+        </div>
+        {#if !expanded}<button class="expand" aria-label={$t("Open player")} onclick={()=>expanded=true}></button>{/if}
+        <div class="scrub" style:--played={`${displayedDuration?100*currentTime/displayedDuration:0}%`}>
+          {#if expanded}
+            <input aria-label={$t("Playback position")} type="range" min="0" max={displayedDuration||0} step="0.1" value={currentTime} disabled={!canSeek} oninput={e=>seek(Number(e.currentTarget.value))}/>
+            <div><span>{clock(currentTime)}</span><span>{displayedDuration?clock(displayedDuration):'–:––'}</span></div>
+          {:else}<i></i>{/if}
+        </div>
+        <div class="transport">
+          {#if expanded}
+            <button class:lit={playMode==='random'} aria-pressed={playMode==='random'} aria-label={$t("Play random")} onclick={shuffle}><Shuffle/></button>
+            <button aria-label={$t("Previous track")} onclick={()=>currentTime>3?seek(0):moveTrack(-1)}><SkipBack fill="currentColor" size={32}/></button>
+          {/if}
+          <button class="main-control" aria-label={$t(caching?'Loading audio':playing?'Pause':'Play')} onclick={togglePlayer}>
+            {#if caching}<LoaderCircle class="spinning"/>{:else if playing}<Pause fill="currentColor" size={expanded?32:24}/>{:else}<Play fill="currentColor" size={expanded?32:24}/>{/if}
+          </button>
+          {#if expanded}
+            <button aria-label={$t("Next track")} disabled={playerQueue.length<2} onclick={()=>moveTrack(1)}><SkipForward fill="currentColor" size={32}/></button>
+            <button class:lit={repeatOne} aria-pressed={repeatOne} aria-label={$t("Repeat track")} onclick={()=>repeatOne=!repeatOne}>{#if repeatOne}<Repeat1/>{:else}<Repeat/>{/if}</button>
+          {/if}
+        </div>
+        {#if expanded}
+          <div class="utilities">
+            <button class:lit={downloaded} aria-label={$t(downloaded?'Remove download':'Download')} onclick={()=>toggleDownload(song)}>{#if pending.has(song.fileId)}<LoaderCircle class="spinning"/>{:else if downloaded}<CircleCheck/>{:else}<CircleArrowDown/>{/if}</button>
+            <span>{caching ? $t("Loading audio") : downloaded ? $t("Downloads") : song.format}</span>
+            <button aria-label={$t("Add to playlist")} onclick={()=>addToList(song)}><ListPlus/></button>
+            <button aria-label={$t("Queue")} onclick={()=>queuePanel.showModal()}><ListMusic/></button>
+          </div>
+          {#if error}<p class="stream-error" role="alert">{$t(error)}</p>{/if}
+          {#if song.artist}
+            <button class="artist-card" onclick={()=>showArtist(song)}>
+              <TrackArtwork track={song}/><span><small>{$t("Go to artist")}</small><strong>{song.artist}</strong></span><ChevronRight/>
+            </button>
+          {/if}
+        {/if}
+      </section>
+    {:else}
     <section class:expanded class:empty={activeMedia === 'music' ? !current : !currentPodcast} class="now-playing">
       <div class="player-backdrop" aria-hidden="true"><span style:background-image={playerArtwork ? `url(${JSON.stringify(playerArtwork)})` : undefined}></span></div>
       {#if standalone && expanded}<button class="collapse" onclick={()=>expanded=false}>⌄　{$t("Now playing")}</button>{/if}
@@ -1749,8 +2027,55 @@
       <label class="volume">{$t("Volume")} <input aria-label={$t("Volume")} type="range" min="0" max="1" step="0.02" value={volume} oninput={(event) => setVolume(Number(event.currentTarget.value))} /></label>
       </div>
     </section>
+    {/if}
   </main>
 {/if}
+
+<dialog bind:this={options} class="sheet">
+  {#if choice}
+    {@const item=choice}
+    <header><TrackArtwork track={item}/><div><strong>{title(item)}</strong><small>{artist(item)}</small></div><button aria-label={$t('Done')} onclick={()=>options.close()}><X/></button></header>
+    <button onclick={()=>{toggleTrackLike(item);options.close();}}>{#if isTrackLiked(item)}<CircleCheck/>{:else}<CirclePlus/>{/if}{$t(isTrackLiked(item)?'Unlike {p0}':'Like {p0}',{p0:title(item)})}</button>
+    <button onclick={()=>addToList(item)}><ListPlus/>{$t("Add to playlist")}</button>
+    <button onclick={()=>queueNext(item)}><ListMusic/>{$t("Play next")}</button>
+    <button disabled={pending.has(item.fileId)} onclick={()=>toggleDownload(item)}><CircleArrowDown/>{$t(saved.has(item.fileId)?'Remove download':'Download')}</button>
+    {#if item.artist}<button onclick={()=>showArtist(item)}><UserRound/>{$t("Go to artist")}</button>{/if}
+    {#if item.album}<button onclick={()=>{options.close();expanded=false;void navigate('Search', item.album);}}><Disc3/>{$t("Go to album")}</button>{/if}
+    <div class="timer"><Clock3 size={21}/>{$t("Sleep timer")}
+      {#if sleepUntil}<button onclick={()=>setSleep(0)}>{$t("Cancel")} {new Date(sleepUntil).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</button>
+      {:else}{#each [15,30,60] as mins}<button onclick={()=>setSleep(mins)}>{new Intl.NumberFormat($locale,{style:'unit',unit:'minute',unitDisplay:'narrow'}).format(mins)}</button>{/each}{/if}
+    </div>
+  {/if}
+</dialog>
+<dialog bind:this={queuePanel} class="sheet queue">
+  <header><strong>{$t("Queue")}</strong><button aria-label={$t("Done")} onclick={()=>queuePanel.close()}><X/></button></header>
+  {#each playerQueue as entry,i}
+    <div class="queue-line">
+      <button class:active={i===playerIndex} onclick={()=>seekQueue(i)}><TrackArtwork track={entry}/><span>{title(entry)}<small>{artist(entry)}</small></span></button>
+      {#if i!==playerIndex}<button aria-label={$t("Remove")} onclick={()=>{playerQueue.splice(i,1);if(i<playerIndex)playerIndex--;resetRandomOrder();}}><X size={19}/></button>{/if}
+    </div>
+  {/each}
+</dialog>
+<dialog bind:this={artistPanel} class="sheet artist-view">
+  {#if featured}
+    {@const person=featured}
+    <header><TrackArtwork track={person}/><div><strong>{person.artist}</strong><small>{bio?.area||person.album}</small></div><button aria-label={$t('Done')} onclick={()=>artistPanel.close()}><X/></button></header>
+    {#if bio?.tags.length}<p>{'MusicBrainz'} · {bio.tags.join(' · ')}</p>{/if}
+    <button onclick={()=>{artistPanel.close();expanded=false;void navigate('Search',person.artist);}}><Search/>{$t("Search the Napstr network")}</button>
+    {#each artistTracks.slice(0,10) as item}<button onclick={()=>{artistPanel.close();void activateTrack(item,artistTracks);}}><TrackArtwork track={item}/>{title(item)}</button>{/each}
+  {/if}
+</dialog>
+<dialog bind:this={profilePanel} class="sheet">
+  <header><img width="124" src="/napstr-logo-small.png" alt="Napstr"/><button aria-label={$t("Done")} onclick={()=>profilePanel.close()}><X/></button></header>
+  <button onclick={()=>{profilePanel.close();showPairing();}}><Settings/>{$t("Settings")}</button>
+  <button onclick={()=>{profilePanel.close();void navigate('Your Library');}}><CircleArrowDown/>{$t("Downloads")}</button>
+  <button onclick={()=>{profilePanel.close();void navigate('Your Library');showLikedTracks();}}><Heart/>{$t("Liked music")}</button>
+  <button onclick={()=>{profilePanel.close();void showPodcasts();}}><Podcast/>{$t("Podcasts")}</button>
+  <button onclick={()=>{profilePanel.close();void showAudiobooks();}}><BookOpen/>{$t("Audiobooks")}</button>
+  {#if recent.length}<h3>{$t("Recently played")}</h3>
+    {#each recent as item}<button onclick={()=>{profilePanel.close();void activateTrack(item,recent);}}><TrackArtwork track={item}/>{title(item)}</button>{/each}
+  {/if}
+</dialog>
 
 <dialog bind:this={playlistDialog} class="pairing-dialog">
   <h2>{$t("Add to playlist")}</h2>
@@ -1765,7 +2090,7 @@
   {#if standalone}
     <LanguageSelect />
     <h3>{$t("Standalone mode")}</h3>
-    <p>{$t("This phone searches Nostr and downloads over Tor. Only verified files are played. This device does not seed.")}</p>
+    <p>{$t("Playback starts over Tor before verification. Download keeps a verified copy offline.")}</p>
     <button class="list-option" onclick={()=>{pairingDialog.close();activeTab='music';pairScreen=true;}}>{$t("Connect with a pairing code")}</button>
   {:else if status.paired}
   <LanguageSelect />
@@ -1788,6 +2113,9 @@
   onended={handleTrackEnded}
   onerror={() => {
     if (activeMedia === 'podcast' && currentPodcast) error = msg("This device could not play {p0}.", { p0: currentPodcast.title });
-    else if (current) error = msg("This device could not decode {p0} audio.", { p0: current.format });
+    else if (current) {
+      retryTrack=true;
+      error = msg("This device could not decode {p0} audio.", { p0: current.format });
+    }
   }}
 ></audio>

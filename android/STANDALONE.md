@@ -4,17 +4,27 @@ This fork installs as **Napstr** (`pro.sabino.napstr`) alongside Napstrfy. On a
 fresh install Home reads the public Napstr catalogue over Nostr. No computer,
 QR code, Tor app or account is required. The first load can take several seconds.
 
-- **Home** shows recent plays, tracks from familiar artists when available, and
-  tracks ranked by active source count within a relay sample. Counts are
-  availability signals, not global play statistics.
-- **Search** checks downloads and the signed network catalogue. Like a track
-  with the heart or use + to create or edit a playlist. Likes, playlists and
-  listening history are local to the app.
-- **Your Library** contains verified downloads, likes and playlists. Tap a
-  network result to download and play. The mini player opens the full player
-  and its queue. The queue advances through downloaded tracks. On a cold start
-  Tor may need to bootstrap and the seeder must be online. Keep the app open
-  during transfers. Playback begins after full-file verification.
+- **Home** shows recent plays, familiar artists and a Napstr catalogue sample
+  ranked by active seeders. Global top tracks and weekly listen counts come
+  from ListenBrainz. Apple Music supplies the top songs for 14 selectable
+  regions. Brazil is the initial selection. Changing the region does not use
+  location permissions. Tapping a chart entry searches Napstr by title.
+  Catalogue availability varies. External charts never supply audio.
+- **Search** checks the offline library and the signed network catalogue.
+  Tap a track to stream or use the three-dot menu for playlists, Play next,
+  Download, artist and album discovery and a sleep timer. Artist details use
+  exact unambiguous MusicBrainz name matches where available.
+- **Now playing** opens from the mini player. The queue includes network
+  tracks. Play starts once a peer delivers buffered audio over Tor. A cold
+  Tor bootstrap or unavailable seeder can delay playback. Keep the app open
+  while transferring. Early playback precedes full-file verification. The
+  final byte and offline file are withheld until the hash and format pass.
+  A failed transfer closes the stream and does not commit the partial file.
+- **Your Library** contains downloads, likes and playlists. Streaming uses
+  temporary storage. Each new play trims older unpinned files toward 512 MiB,
+  excluding the selected track. Download pins a verified copy in app storage,
+  reusing a cached file. Remove download returns it to the evictable cache.
+  Existing 0.1.0 downloads stay pinned. Clearing app data removes all copies.
 - **Settings** opens the optional desktop pairing flow. A saved pairing restores
   Napstrfy's companion interface and access rules. Disconnect to go back to
   standalone. Standalone downloads and paired cache files are kept separately.
@@ -35,7 +45,9 @@ relay list. The per-install signing key is a private file in Android app storage
 with backups disabled. It is separate from pairing credentials and is not
 hardware-backed. Clearing app data loses it and removes downloads. Cover lookups
 use the upstream MusicBrainz and Cover Art Archive integration over HTTPS.
-Podcast discovery and playback use public HTTPS services. Tor is used for
+Charts use public HTTPS and cache results for an hour. Neither a Spotify
+nor a Last.fm account or API key is needed. Podcast discovery and playback
+use public HTTPS services. Tor is used for
 peer audio. Only download content you are authorized to use.
 
 ## Build and verification
