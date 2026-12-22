@@ -370,10 +370,24 @@ class MainActivity:Activity() {
         val c=scroll()
         val wide=resources.configuration.screenWidthDp
         val available=resources.configuration.screenHeightDp
-        val art=minOf(wide-50,(available*.32f).toInt(),348).coerceAtLeast(100)
+        val art=minOf(wide-50,(available*(if(s.amp || s.wave).235f else .32f)).toInt(),348).coerceAtLeast(100)
         val frame=c.put(ui.col().apply{gravity=Gravity.CENTER;pad(5)})
         if(s.amp || s.classic)frame.background=ui.frame(true,if(s.amp)Color.BLACK else color("008080"))
-        frame.put(ui.cover(t,art),art,art)
+        if(s.amp) {
+            val lcd=frame.put(ui.row(),MATCH,70)
+            lcd.pad(7)
+            timing=lcd.put(ui.text("00:00",31,true,s.accent,true),130,55)
+            lcd.put(MeterView(this,false),0,44,1f)
+            val details=frame.put(ui.row())
+            details.put(ui.cover(t,art),art,art)
+            val panel=details.put(ui.col(),0,WRAP,1f)
+            for(label in listOf("AUDIO", t.format,bytes(t.bytes),"NAPSTR")){
+                panel.put(ui.text(label,14,true,s.accent,true).apply{background=ui.frame(true,Color.BLACK)},MATCH,32)
+            }
+        } else {
+            frame.put(ui.cover(t,art),art,art)
+            if(s.wave)frame.put(MeterView(this,true),MATCH,64)
+        }
         val titleRow=c.put(ui.row())
         val desc=titleRow.put(ui.col().apply{pad(6,8)},0,WRAP,1f)
         desc.put(ui.text(t.title,if(s.amp)18 else 21,true),MATCH,30)
@@ -396,7 +410,7 @@ class MainActivity:Activity() {
                 }
             })
         },MATCH,42)
-        timing=c.put(ui.text("",13,true,if(s.amp)s.accent else s.fg,true),MATCH,19)
+        if(!s.amp)timing=c.put(ui.text("",13,true,s.fg,true),MATCH,19)
         val keys=c.put(ui.row(),MATCH,79)
         if(s.wave)keys.background=ui.grad(color("5988b7"),color("0c2854"),color("082449"),color("3275b0"),radius=40)
         if(s.amp||s.classic)keys.background=ui.frame()
@@ -463,7 +477,7 @@ class MainActivity:Activity() {
         val pos=p?.elapsed?:0L
         val ahead=p?.buffer?:0L
         if(!dragging){
-            timing?.text=clock(pos)+"    /    "+if(total>0)clock(total) else "–:––"
+            timing?.text=if(s.amp)clock(pos) else clock(pos)+"    /    "+if(total>0)clock(total) else "–:––"
             progressBar?.apply{
                 isEnabled=total>0
                 progress=if(total>0)(10000*pos/total).toInt()else 0

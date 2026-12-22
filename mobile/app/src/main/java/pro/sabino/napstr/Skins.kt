@@ -99,7 +99,7 @@ class Style(val ctx:Context,val s:Skin) {
         background=grad(Color.HSVToColor(floatArrayOf(hue.toFloat(),.6f,.74f)),
             Color.HSVToColor(floatArrayOf((hue+60f)%360,.81f,.32f)),radius=if(s.modern)5 else 0)
         scaleType=ImageView.ScaleType.FIT_CENTER
-        setImageResource(R.drawable.wordmark)
+        setImageDrawable(Vinyl(Color.HSVToColor(floatArrayOf((hue+15f)%360,.75f,.9f))))
         Catalog.art(this,t)
     }
 }

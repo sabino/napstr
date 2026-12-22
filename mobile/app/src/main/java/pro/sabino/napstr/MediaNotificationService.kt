@@ -79,7 +79,7 @@ class MediaNotificationService : Service() {
       isActive = true
     }
     val http = DefaultHttpDataSource.Factory().setReadTimeoutMs(125000)
-    player = ExoPlayer.Builder(this)
+    player = ExoPlayer.Builder(this,AudioRenderers(this))
       .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this,http)))
       .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(8000,25000,700,1800).build())
       .setAudioAttributes(AudioAttributes.DEFAULT, true)

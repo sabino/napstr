@@ -12,9 +12,12 @@ use tokio::{
     runtime::Runtime,
 };
 
+type Stream = (String, RemoteTrack, Progress);
+type Streams = Arc<RwLock<std::collections::VecDeque<Stream>>>;
+
 struct Core {
     node: Node,
-    current: Arc<RwLock<Option<(String, RemoteTrack, Progress)>>>,
+    streams: Streams,
     port: u16,
 }
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
@@ -27,26 +30,24 @@ impl Core {
             .await
             .map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let current = Arc::new(RwLock::new(None::<(String, RemoteTrack, Progress)>));
-        let entry = current.clone();
+        let streams: Streams = Arc::new(RwLock::new(std::collections::VecDeque::new()));
+        let entry = streams.clone();
         tokio::spawn(async move {
             let slots = Arc::new(tokio::sync::Semaphore::new(8));
             while let Ok((stream, _)) = listener.accept().await {
                 let Ok(slot) = slots.clone().try_acquire_owned() else {
                     continue;
                 };
-                let Some((key, track, rx)) = entry.read().await.clone() else {
-                    continue;
-                };
+                let streams = entry.clone();
                 tokio::spawn(async move {
                     let _guard = slot;
-                    let _ = serve(stream, &key, &track, rx).await;
+                    let _ = serve(stream, streams).await;
                 });
             }
         });
         Ok(Self {
             node,
-            current,
+            streams,
             port,
         })
     }
@@ -83,7 +84,13 @@ impl Core {
                         track.format.to_ascii_lowercase()
                     );
                     let url = format!("http://127.0.0.1:{}{}", self.port, key);
-                    *self.current.write().await = Some((key, track, rx));
+                    // A late peer reply for a skipped song must not invalidate
+                    // range requests for the track already playing.
+                    let mut streams = self.streams.write().await;
+                    streams.push_back((key, track, rx));
+                    while streams.len() > 6 {
+                        streams.pop_front();
+                    }
                     Ok(json!({"url":url}))
                 } else {
                     Ok(json!({"file":path}))
@@ -94,12 +101,7 @@ impl Core {
     }
 }
 
-async fn serve(
-    mut socket: TcpStream,
-    key: &str,
-    track: &RemoteTrack,
-    rx: Progress,
-) -> Result<(), String> {
+async fn serve(mut socket: TcpStream, streams: Streams) -> Result<(), String> {
     let mut buf = [0; 8192];
     let n = tokio::time::timeout(Duration::from_secs(5), async {
         let mut n = 0;
@@ -125,9 +127,17 @@ async fn serve(
         .lines();
     let mut request = lines.next().unwrap_or_default().split_whitespace();
     let method = request.next().unwrap_or_default();
-    if !matches!(method, "GET" | "HEAD") || request.next() != Some(key) {
-        return Err("Not found".into());
+    if !matches!(method, "GET" | "HEAD") {
+        return Err("Method not allowed".into());
     }
+    let path = request.next().ok_or("Missing path")?;
+    let (_, track, rx) = streams
+        .read()
+        .await
+        .iter()
+        .find(|(key, _, _)| key == path)
+        .cloned()
+        .ok_or("Not found")?;
     let header = lines
         .filter_map(|line| line.split_once(':'))
         .find(|(k, _)| k.eq_ignore_ascii_case("range"));
@@ -258,4 +268,52 @@ pub extern "system" fn Java_pro_sabino_napstr_Core_call(
     env.new_string(dispatch(&root, &input))
         .map(|v| v.into_raw())
         .unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::downloads::Buffer;
+
+    #[tokio::test]
+    async fn late_stream_does_not_break_a_seek() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path().to_owned()).await.unwrap();
+        let path = dir.path().join("audio.wav");
+        let bytes = crate::library::test_wav();
+        std::fs::write(&path, &bytes).unwrap();
+        let (_tx, rx) = tokio::sync::watch::channel(Buffer {
+            path,
+            bytes: 48,
+            verified: true,
+        });
+        let track = RemoteTrack {
+            file_id: "1".repeat(64),
+            filename: "song.wav".into(),
+            title: String::new(),
+            album: String::new(),
+            artist: String::new(),
+            tags: String::new(),
+            format: "WAV".into(),
+            mime: "audio/wav".into(),
+            size: 48,
+            local: false,
+            sources: vec![],
+        };
+        for key in ["/playing.wav", "/late.wav"] {
+            core.streams
+                .write()
+                .await
+                .push_back((key.into(), track.clone(), rx.clone()));
+        }
+        let mut stream = TcpStream::connect(("127.0.0.1", core.port)).await.unwrap();
+        stream
+            .write_all(b"GET /playing.wav HTTP/1.1\r\nRange: bytes=2-7\r\n\r\n")
+            .await
+            .unwrap();
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).await.unwrap();
+        assert!(reply.starts_with(b"HTTP/1.1 206"));
+        assert!(reply.ends_with(&bytes[2..8]));
+    }
 }

@@ -1,4 +1,4 @@
-> **Android fork** · See [standalone mode and APK build instructions](android/STANDALONE.md) for direct Nostr discovery and Tor downloads.
+> **Android fork** · [Native Android player and build instructions](mobile/README.md) · [GitHub Actions builds](https://github.com/sabino/napstr/actions/workflows/android-player.yml)
 
 <img width="300" height="100" alt="napstr-logo-small" src="https://github.com/user-attachments/assets/83c9ccea-3241-4fce-a7cf-16c83629484b" />
 
