@@ -66,3 +66,7 @@ A stream operation returns either an app-private file path or a random
 loopback media URL. HTTP byte ranges wait for buffered data, including
 seeks ahead of reception. The final bytes are withheld until verification.
 Keep loopback URLs private. Android permits cleartext only for 127.0.0.1.
+
+## Themes
+
+Open **☰ → Themes**. See the [offline editor and file format](themes/README.md) to build and exchange custom themes. The Winamp player includes ten PCM equalizer bands, a preamp and presets. The equalizer is off by default. When enabled it stays active across themes until switched off.

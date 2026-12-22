@@ -23,6 +23,7 @@ import org.json.JSONObject
 class MainActivity:Activity() {
     private lateinit var ui:Style
     private val s get()=ui.s
+    private var retroPlayer:RetroPlayer?=null
     private val service get()=MediaNotificationService.instance
     private var page=0
     private var query=""
@@ -62,7 +63,8 @@ class MainActivity:Activity() {
         query=state?.getString("query").orEmpty()
         category=state?.getString("category")?:"Downloads"
         WindowCompat.setDecorFitsSystemWindows(window,false)
-        val theme=Skin.entries.firstOrNull {it.name==Core.prefs.getString("skin","MODERN")}?:Skin.MODERN
+        Tone.load()
+        val theme=Skin.choices(Core.prefs).firstOrNull {it.name==Core.prefs.getString("skin","MODERN")}?:Skin.MODERN
         applyTheme(theme)
         Catalog.charts("global")
         Catalog.charts(Catalog.region)
@@ -92,7 +94,11 @@ class MainActivity:Activity() {
         ui=Style(this,skin)
         Core.prefs.edit().putString("skin",skin.name).apply()
         root=ui.col()
-        root.background=ui.grad(s.top,s.bg,s.bg)
+        root.background=when {
+            s.wave->ui.grad(s.trim,s.bg,s.bg)
+            s.amp->ui.grad(s.top,s.bg)
+            else->ui.grad(s.top,s.bg,s.bg)
+        }
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root){view,insets->
             val b=insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
@@ -105,22 +111,25 @@ class MainActivity:Activity() {
         top.pad(5,2)
         top.background=when{
             s.classic->ui.grad(color("000080"),color("0d4aa0"),color("1084a6"),across=true)
-            s.amp->ui.frame(false,color("29293a"))
-            s.wave->ui.grad(color("367ec1"),color("0f315d"),color("10203c"))
+            s.amp->ui.frame()
+            s.wave->WavePanel(s,true)
             else->null
         }
         top.put(ui.icon(R.drawable.ic_menu,"Menu",if(s.classic)s.fg else Color.WHITE,!s.modern){menu()},46,46)
         if(s.modern){
             top.put(ImageView(this).apply{setImageResource(R.drawable.wordmark);pad(6,3);scaleType=ImageView.ScaleType.FIT_CENTER},131,44)
             top.put(View(this),0,1,1f)
+        }else if(s.amp){
+            top.put(View(this).apply{background=Rails(s)},0,22,1f)
+            top.put(ui.text("NAPSTR",15,true,s.fg,true).apply{pad(8,0);letterSpacing=.12f},WRAP,39)
+            top.put(View(this).apply{background=Rails(s)},0,22,1f)
         }else{
             top.put(ImageView(this).apply{setImageResource(R.drawable.napstr);pad(4)},36,36)
-            top.put(ui.text(when{ s.amp->"N A P S T R";s.wave->"Napstr Media";else->"Napstr 98" },if(s.amp)15 else 18,true,Color.WHITE,s.amp),0,44,1f)
+            top.put(ui.text(if(s.wave)"Napstr Media" else "Napstr 98",18,true,Color.WHITE),0,44,1f)
         }
-        top.put(ui.icon(R.drawable.ic_palette,"Themes",if(s.classic)s.fg else Color.WHITE,!s.modern){themes()},46,46)
         top.put(ui.icon(R.drawable.ic_activity,"Playback stats",if(s.classic)s.fg else Color.WHITE,!s.modern){stats()},46,46)
-        network=root.put(ui.text("",12,true,if(s.amp)s.accent else s.fg),MATCH,44)
-        network.background=when{ s.amp->ui.frame(true,color("07120c"));s.classic->ui.frame(true);else->null }
+        network=root.put(ui.text("",12,true,if(s.retro)s.accent else s.fg),MATCH,44)
+        network.background=when{ s.retro->ui.frame(true,s.display);s.classic->ui.frame(true);else->null }
         network.pad(15,0)
         network.setOnClickListener{stats()}
         body=root.put(FrameLayout(this),MATCH,0,1f)
@@ -133,11 +142,12 @@ class MainActivity:Activity() {
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken,0)
         page=n
         nav.removeAllViews()
+        nav.visibility=if(s.wave && n==3) View.GONE else View.VISIBLE
         val icons=listOf(R.drawable.ic_house,R.drawable.ic_search,R.drawable.ic_library_big,R.drawable.ic_audio_lines)
         labels.forEachIndexed{i,name->
             val btn=ui.col().apply{gravity=Gravity.CENTER;contentDescription=name;isSelected=i==n;setOnClickListener{navigate(i)}}
             if(!s.modern)btn.background=ui.button(i==n)
-            val tint=when{ s.classic ->if(i==n)s.accent else s.fg;i==n->s.accent;else->s.dim}
+            val tint=when{ s.retro->s.ink;s.classic ->if(i==n)s.accent else s.fg;i==n->s.accent;else->s.dim}
             btn.put(ImageView(this).apply{setImageResource(icons[i]);setColorFilter(tint)},24,25)
             btn.put(ui.text(name,12,i==n,tint,true),MATCH,21)
             nav.put(btn,0,MATCH,1f)
@@ -146,10 +156,11 @@ class MainActivity:Activity() {
     }
     private fun refresh(){
         if(!active)return
-        if(lastId!=Core.current?.id.orEmpty() || page==0 || page==2)render(true) else frame()
+        if(lastId!=Core.current?.id.orEmpty() || page==0 || page==2 || (page==3 && Core.current==null))render(true) else frame()
     }
     private fun render(keepScroll:Boolean=false){
         val old=if(keepScroll)body.getChildAt(0)?.scrollY?:0 else 0
+        retroPlayer=null
         body.removeAllViews();dock.removeAllViews()
         transport=null;timing=null;info=null;progressBar=null;renderedPlaying=null;dragging=false
         lastId=Core.current?.id.orEmpty()
@@ -160,7 +171,18 @@ class MainActivity:Activity() {
             0->home()
             1->search()
             2->library()
-            3->if(current!=null)player(current) else {
+            3->if(s.retro){
+                val list=Core.queue.ifEmpty{Core.library.ifEmpty{Core.trending}}
+                val track=current ?: list.firstOrNull()
+                val deck=RetroPlayer(ui,track,{i->play(list,i)},
+                    {if(track!=null)options(track)else menu()},
+                    {if(current!=null)toggle() else if(list.isNotEmpty()) play(list,0) else navigate(1)},
+                    ::stats,::queue,::navigate,
+                    {if(track!=null && track.podcast.isEmpty())Core.download(track)else navigate(2)})
+                deck.build(scroll())
+                retroPlayer=deck
+                frame()
+            }else if(current!=null)player(current) else {
                 val empty=ui.col().apply{gravity=Gravity.CENTER;pad(18)}
                 empty.put(ImageView(this).apply{setImageResource(R.drawable.napstr)},100,100)
                 empty.put(ui.text("Choose something to play",20,true,s.fg,true),MATCH,72)
@@ -180,8 +202,14 @@ class MainActivity:Activity() {
     private fun heading(host:LinearLayout,title:String){
         val v=ui.text(title,if(s.modern)22 else 16,true,if(s.classic || s.wave)Color.WHITE else if(s.amp)s.accent else s.fg)
         if(s.classic)v.background=ui.grad(s.accent,color("1084a6"),across=true)
-        if(s.amp)v.background=ui.frame(true,color("0b0b14"))
-        if(s.wave)v.background=ui.grad(color("19447c"),color("0a2249"),across=true)
+        if(s.amp){
+            val row=host.put(ui.row().apply{background=ui.frame();pad(6,0)},MATCH,38)
+            row.put(View(this).apply{background=Rails(s)},0,16,1f)
+            row.put(ui.text(title.uppercase(),13,true,s.fg,true).apply{pad(9,0)},WRAP,35)
+            row.put(View(this).apply{background=Rails(s)},0,16,1f)
+            return
+        }
+        if(s.wave)v.background=ui.grad(s.top,s.bg,across=true)
         v.pad(if(s.modern)0 else 10,5)
         host.put(v,MATCH,if(s.modern)49 else 39)
     }
@@ -204,6 +232,7 @@ class MainActivity:Activity() {
             cell.setOnClickListener{if(chart)find(t.title.substringBefore(" ("))else play(items,i)}
             if(!chart)cell.setOnLongClickListener{options(t);true}
             row.put(cell,w+10)
+            if(s.retro)row.put(View(this),s.gap,1)
         }
     }
     private fun home(){
@@ -211,7 +240,7 @@ class MainActivity:Activity() {
         val actions=strip(c)
         listOf("Liked","Downloads","Playlists","Podcasts","Audiobooks").forEach{label->
             actions.put(ui.key(label){when(label){"Podcasts"->podcasts();"Audiobooks"->books();else->{category=label;navigate(2)}}},WRAP,46)
-            actions.put(View(this),5,1)
+            actions.put(View(this),if(s.classic)5 else s.gap,1)
         }
         shelf(c,"Recently played",Core.collection("recent"))
         shelf(c,"Popular on Napstr",Core.trending)
@@ -224,7 +253,11 @@ class MainActivity:Activity() {
         heading(c,"Explore genres")
         listOf("Rock","Jazz","Electronic","Folk","Soundtrack","Punk","Metal","Ambient").chunked(2).forEach{pair->
             val r=c.put(ui.row())
-            pair.forEach{genre->r.put(ui.key(genre){find(genre)},0,50,1f)}
+            pair.forEachIndexed{i,genre->
+                if(i>0 && s.gap>0)r.put(View(this),s.gap,1)
+                r.put(ui.key(genre){find(genre)},0,50,1f)
+            }
+            if(s.gap>0)c.put(View(this),MATCH,s.gap)
         }
         val artists=Core.trending.filter{it.artist.isNotBlank()}.distinctBy{it.artist}
         if(artists.isNotEmpty()){
@@ -267,11 +300,12 @@ class MainActivity:Activity() {
         fun submit(){val term=input.text.toString().trim().take(120);if(term.isNotEmpty())find(term)}
         input.setOnEditorActionListener{_,_,_->submit();true}
         row.put(input,0,50,1f)
+        if(!s.classic)row.put(View(this),s.gap,1)
         row.put(ui.icon(R.drawable.ic_search,"Search tracks",s.fg,true){submit()},50,50)
         if(query.isBlank()){
             heading(c,"Browse music")
             val genres=strip(c)
-            listOf("Rock","Jazz","Blues","Electronic","Dance","Pop").forEach{g->genres.put(ui.key(g){find(g)},WRAP,46)}
+            listOf("Rock","Jazz","Blues","Electronic","Dance","Pop").forEach{g->genres.put(ui.key(g){find(g)},WRAP,48);genres.put(View(this),s.gap,1)}
         }else c.put(ui.text(status,13,false,s.dim).apply{pad(12,0)},MATCH,36)
         trackList(c,if(query.isBlank())Core.trending else results)
     }
@@ -280,13 +314,15 @@ class MainActivity:Activity() {
         val row=strip(c)
         for(cat in listOf("Downloads","Liked","Recent","Playlists")){
             row.put(ui.key(cat,category==cat){category=cat;render()},WRAP,48)
+            row.put(View(this),s.gap,1)
         }
         heading(c,category)
         if(category=="Playlists"){
             val choices=ui.col()
             c.put(ScrollView(this).apply{addView(choices)},MATCH,0,1f)
             choices.put(ui.key("＋  Create playlist"){createList(null)})
-            names().forEach{name->choices.put(ui.key(name){category=name;render()})}
+            choices.put(View(this),MATCH,s.gap)
+            names().forEach{name->choices.put(ui.key(name){category=name;render()});choices.put(View(this),MATCH,s.gap)}
             return
         }
         val items=when(category){"Downloads"->Core.library;"Liked"->likes;"Recent"->Core.collection("recent");else->Core.collection("list:$category")}
@@ -372,22 +408,8 @@ class MainActivity:Activity() {
         val available=resources.configuration.screenHeightDp
         val art=minOf(wide-50,(available*(if(s.amp || s.wave).235f else .32f)).toInt(),348).coerceAtLeast(100)
         val frame=c.put(ui.col().apply{gravity=Gravity.CENTER;pad(5)})
-        if(s.amp || s.classic)frame.background=ui.frame(true,if(s.amp)Color.BLACK else color("008080"))
-        if(s.amp) {
-            val lcd=frame.put(ui.row(),MATCH,70)
-            lcd.pad(7)
-            timing=lcd.put(ui.text("00:00",31,true,s.accent,true),130,55)
-            lcd.put(MeterView(this,false),0,44,1f)
-            val details=frame.put(ui.row())
-            details.put(ui.cover(t,art),art,art)
-            val panel=details.put(ui.col(),0,WRAP,1f)
-            for(label in listOf("AUDIO", t.format,bytes(t.bytes),"NAPSTR")){
-                panel.put(ui.text(label,14,true,s.accent,true).apply{background=ui.frame(true,Color.BLACK)},MATCH,32)
-            }
-        } else {
-            frame.put(ui.cover(t,art),art,art)
-            if(s.wave)frame.put(MeterView(this,true),MATCH,64)
-        }
+        if(s.classic)frame.background=ui.frame(true,s.top)
+        frame.put(ui.cover(t,art),art,art)
         val titleRow=c.put(ui.row())
         val desc=titleRow.put(ui.col().apply{pad(6,8)},0,WRAP,1f)
         desc.put(ui.text(t.title,if(s.amp)18 else 21,true),MATCH,30)
@@ -412,7 +434,6 @@ class MainActivity:Activity() {
         },MATCH,42)
         if(!s.amp)timing=c.put(ui.text("",13,true,s.fg,true),MATCH,19)
         val keys=c.put(ui.row(),MATCH,79)
-        if(s.wave)keys.background=ui.grad(color("5988b7"),color("0c2854"),color("082449"),color("3275b0"),radius=40)
         if(s.amp||s.classic)keys.background=ui.frame()
         keys.pad(5)
         keys.put(ui.icon(R.drawable.ic_shuffle,"Shuffle",if(Core.shuffle)s.accent else s.dim,!s.modern){
@@ -421,7 +442,6 @@ class MainActivity:Activity() {
         keys.put(ui.icon(R.drawable.ic_skip_back,"Previous",s.fg,s.classic||s.amp){service?.control("previous")},0,52,1f)
         transport=keys.put(ui.icon(R.drawable.ic_play,"Play",if(s.modern)s.bg else s.fg,true){toggle()}.apply{
             if(s.modern)background=ui.grad(s.accent,s.accent,radius=34)
-            if(s.wave)background=ui.grad(color("a6e3ff"),color("0878e6"),color("093588"),radius=35).apply{setStroke(dp(3),Color.WHITE)}
             pad(15)
         },64,64)
         keys.put(ui.icon(R.drawable.ic_skip_forward,"Next",s.fg,s.classic||s.amp){service?.control("next")},0,52,1f)
@@ -476,6 +496,7 @@ class MainActivity:Activity() {
         val total=p?.length?:0L
         val pos=p?.elapsed?:0L
         val ahead=p?.buffer?:0L
+        retroPlayer?.update(pos,total,showing,feedback())
         if(!dragging){
             timing?.text=if(s.amp)clock(pos) else clock(pos)+"    /    "+if(total>0)clock(total) else "–:––"
             progressBar?.apply{
@@ -530,8 +551,9 @@ class MainActivity:Activity() {
     private fun LinearLayout.action(label:String,icon:Int=R.drawable.ic_play,block:()->Unit){
         val r=put(ui.row(),MATCH,52)
         r.background=if(s.modern)null else ui.button()
-        r.put(ImageView(this@MainActivity).apply{setImageResource(icon);setColorFilter(s.accent);pad(12)},49,49)
-        r.put(ui.text(label,15),0,50,1f)
+        if(s.retro)put(View(this@MainActivity),MATCH,s.gap)
+        r.put(ImageView(this@MainActivity).apply{setImageResource(icon);setColorFilter(if(s.retro)s.ink else s.accent);pad(12)},49,49)
+        r.put(ui.text(label,15,false,if(s.retro)s.ink else s.fg),0,50,1f)
         r.setOnClickListener{activeDialog?.dismiss();block()}
     }
     private fun stats(){
@@ -545,13 +567,66 @@ class MainActivity:Activity() {
         frame();Core.sample()
     }
     private fun themes()=sheet("Themes"){
-        Skin.entries.forEach{choice->
+        action("Import theme",R.drawable.ic_download){themeFile(false)}
+        action("Export current theme",R.drawable.ic_list_plus){themeFile(true)}
+        if(s.name.startsWith(Skin.PREFIX))action("Delete "+s.label,R.drawable.ic_x){
+            Core.prefs.edit().remove(s.name).apply()
+            applyTheme(Skin.MODERN)
+        }
+        Skin.choices(Core.prefs).forEach{choice->
+            put(View(this@MainActivity),MATCH,6)
             val style=Style(this@MainActivity,choice)
             val row=put(style.row().apply{background=style.frame()},MATCH,72)
             row.put(style.icon(R.drawable.ic_play,choice.label,choice.accent,true){activeDialog?.dismiss();applyTheme(choice)},54,52)
             row.put(style.text(choice.label,16,true,choice.fg).apply{pad(11,0)},0,60,1f)
             if(s==choice)row.put(style.text("✓",20,true,choice.accent,true),43,48)
             row.setOnClickListener{activeDialog?.dismiss();applyTheme(choice)}
+        }
+    }
+    private fun themeFile(export:Boolean) {
+        val i=Intent(if(export)Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type=if(export)"application/json" else "*/*"
+        if(export)i.putExtra(Intent.EXTRA_TITLE,"napstr-theme.json")
+        try {startActivityForResult(i,if(export)902 else 901)}
+        catch(_:android.content.ActivityNotFoundException){note("Install a document picker to use theme files")}
+    }
+    @Deprecated("Android document picker")
+    override fun onActivityResult(code:Int,result:Int,intent:Intent?) {
+        super.onActivityResult(code,result,intent)
+        if(result!=RESULT_OK || code !in 901..902)return
+        val uri=intent?.data?:return
+        if(uri.scheme!="content"){note("Choose a document");return}
+        val current=s
+        Core.async({
+            if(code==902){
+                contentResolver.openOutputStream(uri,"wt")!!.bufferedWriter().use{it.write(current.json().toString(2))}
+                null
+            } else {
+                val buf=ByteArray(16385)
+                var n=0
+                contentResolver.openInputStream(uri)!!.use{input->
+                    while(n<buf.size){
+                        val count=input.read(buf,n,buf.size-n)
+                        if(count<=0)break
+                        n+=count
+                    }
+                }
+                require(n<buf.size)
+                Skin.parse(String(buf,0,n,Charsets.UTF_8))
+            }
+        },{note(if(code==901)"Invalid theme. Choose a Napstr JSON file up to 16 KB." else "Could not save theme")}){choice->
+            if(isDestroyed || isFinishing)return@async
+            if(choice==null)note("Theme exported") else {
+                val exists=Core.prefs.contains(choice.name)
+                if(!exists && Skin.choices(Core.prefs).size>=36){note("Delete a custom theme before adding another");return@async}
+                sheet(choice.label){
+                    action(if(exists)"Replace and apply" else "Import and apply",R.drawable.ic_check){
+                        Core.prefs.edit().putString(choice.name,choice.json().toString()).apply()
+                        applyTheme(choice)
+                    }
+                }
+            }
         }
     }
     private fun menu()=sheet("Napstr"){

@@ -79,6 +79,7 @@ class MediaNotificationService : Service() {
       isActive = true
     }
     val http = DefaultHttpDataSource.Factory().setReadTimeoutMs(125000)
+    Tone.load()
     player = ExoPlayer.Builder(this,AudioRenderers(this))
       .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this,http)))
       .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(8000,25000,700,1800).build())
@@ -86,6 +87,7 @@ class MediaNotificationService : Service() {
       .setHandleAudioBecomingNoisy(true)
       .setWakeMode(C.WAKE_MODE_LOCAL)
       .build()
+    gain=Core.prefs.getFloat("gain",1f)
     player.addListener(object : Player.Listener {
       override fun onEvents(player: Player, events: Player.Events) {
         if (instance !== this@MediaNotificationService) return
@@ -205,6 +207,9 @@ class MediaNotificationService : Service() {
       "repeat" -> player.repeatMode=if(Core.repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
   }
+  var gain: Float
+    get() = player.volume
+    set(value) { player.volume = value.coerceIn(0f,1f) }
   private fun nextIndex() = (Core.index + if(Core.shuffle && Core.queue.size>1) (1 until Core.queue.size).random() else 1)%Core.queue.size
   fun seek(position:Long) {
     if (player.isCurrentMediaItemSeekable) player.seekTo(position.coerceIn(0,player.duration.coerceAtLeast(0)))

@@ -17,23 +17,6 @@ fun <T:View> LinearLayout.put(v:T,w:Int=MATCH,h:Int=WRAP,weight:Float=0f):T {
     addView(v,LinearLayout.LayoutParams(if(w<0)w else context.dp(w),if(h<0)h else context.dp(h),weight))
     return v
 }
-enum class Skin(val label:String,background:String,face:String,text:String,sub:String,highlight:String,base:String){
-    MODERN("Napstr","101014","292735","ffffff","bdbbc9","bcadff","302550"),
-    CLASSIC("Napstr 98","c0c0c0","c0c0c0","101010","353535","000080","008080"),
-    AMP("Winamp","171723","383848","f5f5ff","bdbccd","a7ff2c","262638"),
-    WAVE("Windows Media Player","061431","143a70","ffffff","c2dfff","7de6ff","125893");
-    val bg=color(background)
-    val panel=color(face)
-    val fg=color(text)
-    val dim=color(sub)
-    val accent=color(highlight)
-    val top=color(base)
-    val classic get()=this==CLASSIC
-    val amp get()=this==AMP
-    val wave get()=this==WAVE
-    val modern get()=this==MODERN
-}
-
 private class Bevel(val skin:Skin,val inset:Boolean,val base:Int,val scale:Float):Drawable(){
     private val paint=Paint()
     override fun draw(c:Canvas){
@@ -63,28 +46,34 @@ class Style(val ctx:Context,val s:Skin) {
             .apply{cornerRadius=ctx.dp(radius).toFloat()}
     fun frame(inset:Boolean=false,base:Int=s.panel,radius:Int=8):Drawable=when{
         s.modern->grad(base,base,radius=radius)
-        s.wave->grad(color("579ade"),color("27568d"),base,color("0a224e"),radius=radius).apply{setStroke(ctx.dp(1),color("649cd5"))}
+        s.wave->if(inset)grad(base,base) else grad(s.top,s.panel,s.bg,radius=3)
+        s.amp && !inset->AmpFrame(s)
         else->Bevel(s,inset,base,ctx.resources.displayMetrics.density)
     }
     fun button(selected:Boolean=false):Drawable=StateListDrawable().apply{
+        if(s.amp||s.wave) {
+            addState(intArrayOf(android.R.attr.state_pressed),MetalKey(s,true))
+            addState(intArrayOf(),MetalKey(s,selected))
+            return@apply
+        }
         val fill=when{selected&&s.classic->color("dedede");selected&&s.amp->color("151722");selected&&s.modern->s.accent;else->s.panel}
-        addState(intArrayOf(android.R.attr.state_pressed),frame(true,if(s.classic)color("d0d0d0")else s.top,21))
-        addState(intArrayOf(),frame(selected,fill,21))
+        addState(intArrayOf(android.R.attr.state_pressed),frame(true,if(s.classic)color("d0d0d0")else s.top,s.radius))
+        addState(intArrayOf(),frame(selected,fill,s.radius))
     }
     fun row()=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
     fun col()=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
     fun text(label:String,size:Int=15,bold:Boolean=false,ink:Int=s.fg,center:Boolean=false)=TextView(ctx).apply{
         text=label;textSize=size.toFloat();setTextColor(ink)
         gravity=if(center)Gravity.CENTER else Gravity.CENTER_VERTICAL
-        typeface=Typeface.create(if(s.amp)"monospace" else "sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)
+        typeface=Typeface.create(s.font,if(bold)Typeface.BOLD else Typeface.NORMAL)
         maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;includeFontPadding=false
     }
     fun key(label:String,selected:Boolean=false,action:()->Unit)=text(label,14,true,
-        if(selected&&s.modern)s.bg else if(selected&&!s.classic)s.accent else s.fg,true).apply {
+        if(s.retro)s.ink else if(selected&&s.modern)s.bg else if(selected&&!s.classic)s.accent else s.fg,true).apply {
         background=button(selected);pad(14,10);minHeight=ctx.dp(46);setOnClickListener{action()}
     }
     fun icon(image:Int,label:String,tint:Int=s.fg,boxed:Boolean=false,action:()->Unit)=ImageButton(ctx).apply{
-        background=if(boxed)button() else null;setImageResource(image);setColorFilter(tint)
+        background=if(boxed)button() else null;setImageResource(image);setColorFilter(if(s.retro && boxed)s.ink else tint)
         scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription=label;pad(11)
         setOnClickListener{action()}
     }

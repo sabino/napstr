@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Napstr theme studio</title>
+<style>
+*{box-sizing:border-box}body{background:#111019;color:#f8f7ff;font:16px/1.45 system-ui;margin:auto;padding:24px;max-width:920px}
+header,aside,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+main{display:grid;grid-template-columns:1fr 1fr;gap:32px}p{color:#c3bdd1}h1{font-size:28px;letter-spacing:-1px}
+h2{font-size:16px}label{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0}
+input,button,select,.file{font:inherit;color:inherit;background:#292637;border:1px solid #514b66;padding:8px;border-radius:7px;min-height:44px}
+input,select{min-width:0;width:55%}button,.file{cursor:pointer}input[type=color]{padding:3px;width:50px}
+.file input{position:absolute;opacity:0;width:1px}.file:focus-within{outline:2px solid #fbf}
+#colors{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}#colors label{font-size:14px;border-top:1px solid #373343}
+#preview{position:sticky;top:24px;overflow:hidden;border:2px solid #484259;border-radius:12px;color:var(--text);background:var(--background);padding:12px}
+#preview>*{margin:0 0 14px}#preview header{padding:12px;background:var(--header);border-bottom:3px solid var(--trim)}
+#preview .screen{padding:20px 15px;color:var(--accent);background:var(--display);font:18px/1.65 monospace}
+#preview .row{padding:14px;background:var(--panel)}#preview small{color:var(--secondary)}
+#preview aside{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}
+#preview b{background:var(--metal);color:var(--buttonText);text-align:center;padding:11px;border-radius:var(--radius)}
+#preview.amp b,#preview.classic b{border:3px outset var(--metal);border-radius:0}
+#preview.wave b{background:linear-gradient(white,var(--metal))}
+#preview.modern b{background:var(--panel);color:var(--text)}
+#download{font-weight:700;background:#c4b4ff;color:#191427;padding-inline:20px}
+output{color:#ffcf8f;font-size:14px}footer{margin-top:20px}
+@media(max-width:650px){main{grid-template-columns:1fr;gap:10px}body{padding:14px}#preview{position:static}main>section:last-child{order:-1}#preview .screen{padding:4px 12px}#preview .row{display:none}}
+</style>
+<header><h1>Napstr theme studio</h1><label class="file">Open JSON<input id="file" type="file" accept=".json,application/json"></label></header>
+<p>Choose a layout and adjust its palette. Everything stays on this device.</p>
+<main><section>
+<label>Name<input id="title" value="My theme" maxlength="40"></label>
+<label>Layout<select id="base"><option value="modern">Napstr</option><option value="classic">Napstr 98</option><option value="amp">Winamp</option><option value="wave">Media Player</option></select></label>
+<label>Typeface<select id="font"><option>sans-serif</option><option>sans-serif-condensed</option><option>serif</option><option>monospace</option></select></label>
+<label>Spacing<input id="gap" type="range" min="0" max="18"><span id="units"></span></label>
+<label>Napstr corners<input id="radius" type="range" min="0" max="28" value="21"></label>
+<h2>Colors</h2><div id="colors"></div>
+</section><section>
+<div id="preview">
+<header>♫ Napstr <span>☰</span></header><div class="screen">▶ 02:15 &nbsp; Night Train</div>
+<div class="row">Recently played<br><small>Now playing · Offline</small></div>
+<aside><b>Rock</b><b>Jazz</b><b>Electronic</b><b>Folk</b></aside>
+</div><p>Palette preview. The Android app draws the actual controls.</p>
+</section></main>
+<footer><button id="download">Download theme</button><output id="result" role="status"></output></footer>
+<p>On Android, open Napstr → ☰ → Themes → Import theme, choose your JSON file and tap Import and apply.</p>
+<script>
+const $=id=>document.getElementById(id);
+const names={background:'Background',panel:'Panel',text:'Text',secondary:'Secondary',accent:'Accent',header:'Header',buttonText:'Key text',metal:'Key face',display:'Display',trim:'Trim'};
+const defaults={
+modern:[10,'101014 292735 ffffff bdbbc9 bcadff 302550 ffffff 292735 101014 bcadff'],
+classic:[0,'c0c0c0 c0c0c0 101010 353535 000080 008080 101010 c0c0c0 ffffff 1084a6'],
+amp:[6,'1e1e2f 373757 f4f4ff d4d4e0 00ff00 28283f 26384d cbdce2 000000 efcc77'],
+wave:[8,'394472 394472 ffffff dae3ff b0df37 6071c1 27324d c1d1ea 000000 004e98']};
+for(const [k,name] of Object.entries(names)){
+ const l=document.createElement('label'),i=document.createElement('input');
+ i.type='color';i.id='c-'+k;l.append(name,i);$('colors').append(l);
+}
+function read(){
+ return {version:1,name:$('title').value.trim(),base:$('base').value,font:$('font').value,gap:+$('gap').value,radius:+$('radius').value,colors:Object.fromEntries(Object.keys(names).map(k=>[k,$('c-'+k).value]))};
+}
+function show(){
+ const o=read(),v=$('preview');v.className=o.base;v.style.fontFamily=o.font;
+ for(const [k,val] of Object.entries(o.colors))v.style.setProperty('--'+k,val);
+ v.style.setProperty('--gap',o.gap+'px');v.style.setProperty('--radius',o.radius+'px');
+ $('units').textContent=o.gap+'dp';$('result').textContent='';
+}
+function load(o){
+ if(!Object.hasOwn(defaults,o.base))throw Error();
+ const [gap,palette]=defaults[o.base];$('base').value=o.base;$('gap').value=o.gap??gap;
+ $('font').value=o.font||'sans-serif';$('radius').value=o.radius??21;
+ if(o.name)$('title').value=o.name;
+ Object.keys(names).forEach((k,i)=>$('c-'+k).value=o.colors?.[k]||'#'+palette.split(' ')[i]);show();
+}
+$('base').onchange=()=>load({base:$('base').value});
+$('file').onchange=async e=>{
+ try{const f=e.target.files[0];if(f.size>16384)throw Error();const o=JSON.parse(await f.text());
+ if(o.version!==1||!o.colors||typeof o.name!=='string'||!Object.values(o.colors).every(c=>/^#[0-9a-f]{6}$/i.test(c)))throw Error();load(o)}
+ catch{$('result').textContent='Choose a valid version 1 theme.'}
+};
+document.addEventListener('input',show);
+$('download').onclick=()=>{
+ const o=read();if(!o.name){$('result').textContent='Give your theme a name.';return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o,null,2)],{type:'application/json'}));
+ a.download=o.name+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+};
+load({base:'modern'});
+</script>
+</html>

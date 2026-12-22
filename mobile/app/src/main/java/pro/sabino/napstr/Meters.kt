@@ -17,7 +17,7 @@ import kotlin.math.*
 class AudioRenderers(context:Context):DefaultRenderersFactory(context) {
     override fun buildAudioSink(context:Context, enableFloatOutput:Boolean, enableAudioTrackPlaybackParams:Boolean):AudioSink =
         DefaultAudioSink.Builder(context)
-            .setAudioProcessors(arrayOf(TeeAudioProcessor(Levels)))
+            .setAudioProcessors(arrayOf(ToneProcessor(), TeeAudioProcessor(Levels)))
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .build()
 }
