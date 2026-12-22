@@ -31,7 +31,7 @@ class MainActivity:Activity() {
     private var status=""
     private var searchId=0
     private var likes=listOf<Song>()
-    private var overlay:Dialog?=null
+    private var activeDialog:Dialog?=null
     private var statsText:TextView?=null
     private lateinit var root:LinearLayout
     private lateinit var body:FrameLayout
@@ -85,7 +85,7 @@ class MainActivity:Activity() {
         Core.onFrame=null;Core.onChange=null;Core.message=null
         super.onStop()
     }
-    override fun onDestroy(){overlay?.dismiss();super.onDestroy()}
+    override fun onDestroy(){activeDialog?.dismiss();super.onDestroy()}
     private fun note(msg:String){toast?.cancel();toast=Toast.makeText(this,msg,Toast.LENGTH_SHORT).also{it.show()}}
     private val labels=listOf("Home","Search","Library","Player")
     private fun applyTheme(skin:Skin) {
@@ -491,7 +491,7 @@ class MainActivity:Activity() {
     }
 
     private fun sheet(label:String,content:LinearLayout.()->Unit){
-        overlay?.dismiss()
+        activeDialog?.dismiss()
         val dialog=Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val layout=ui.col().apply{background=ui.frame(false,if(s.modern)color("202027")else s.panel);pad(6)}
@@ -504,8 +504,8 @@ class MainActivity:Activity() {
         val scroll=ScrollView(this).apply{addView(list)}
         layout.put(scroll)
         dialog.setContentView(layout)
-        dialog.setOnDismissListener{if(overlay===dialog){overlay=null;statsText=null}}
-        overlay=dialog
+        dialog.setOnDismissListener{if(activeDialog===dialog){activeDialog=null;statsText=null}}
+        activeDialog=dialog
         dialog.show()
         dialog.window?.apply{
             setGravity(Gravity.BOTTOM)
@@ -518,7 +518,7 @@ class MainActivity:Activity() {
         r.background=if(s.modern)null else ui.button()
         r.put(ImageView(this@MainActivity).apply{setImageResource(icon);setColorFilter(s.accent);pad(12)},49,49)
         r.put(ui.text(label,15),0,50,1f)
-        r.setOnClickListener{overlay?.dismiss();block()}
+        r.setOnClickListener{activeDialog?.dismiss();block()}
     }
     private fun stats(){
         sheet("Playback stats"){
@@ -534,10 +534,10 @@ class MainActivity:Activity() {
         Skin.entries.forEach{choice->
             val style=Style(this@MainActivity,choice)
             val row=put(style.row().apply{background=style.frame()},MATCH,72)
-            row.put(style.icon(R.drawable.ic_play,choice.label,choice.accent,true){overlay?.dismiss();applyTheme(choice)},54,52)
+            row.put(style.icon(R.drawable.ic_play,choice.label,choice.accent,true){activeDialog?.dismiss();applyTheme(choice)},54,52)
             row.put(style.text(choice.label,16,true,choice.fg).apply{pad(11,0)},0,60,1f)
             if(s==choice)row.put(style.text("✓",20,true,choice.accent,true),43,48)
-            row.setOnClickListener{overlay?.dismiss();applyTheme(choice)}
+            row.setOnClickListener{activeDialog?.dismiss();applyTheme(choice)}
         }
     }
     private fun menu()=sheet("Napstr"){
