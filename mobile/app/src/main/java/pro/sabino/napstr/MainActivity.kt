@@ -435,7 +435,7 @@ class MainActivity:Activity() {
         },MATCH,42)
         if(!s.amp)timing=c.put(ui.text("",13,true,s.fg,true),MATCH,19)
         val keys=c.put(ui.row(),MATCH,79)
-        if(s.amp||s.classic)keys.background=ui.frame()
+        if(s.classic)keys.background=ui.frame()
         keys.pad(5)
         keys.put(ui.icon(R.drawable.ic_shuffle,"Shuffle",if(Core.shuffle)s.accent else s.dim,!s.modern){
             Core.shuffle=!Core.shuffle;render(true)

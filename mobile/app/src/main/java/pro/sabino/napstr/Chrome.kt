@@ -61,7 +61,7 @@ class MetalKey(private val s:Skin,private val pressed:Boolean=false,private val 
     override fun paint(c:Canvas) {
         val face=if(pressed)mix(s.metal,s.ink,.34f)else s.metal
         val hi=mix(face,Color.WHITE,.82f)
-        val lo=mix(face,s.ink,.55f)
+        val lo=mix(face,s.ink,.66f)
         if(s.amp){
             val edge=if(pressed)lo else hi
             val shade=if(pressed)hi else lo
@@ -69,7 +69,7 @@ class MetalKey(private val s:Skin,private val pressed:Boolean=false,private val 
             rect(c,d,d,w-d,h-d,shade)
             rect(c,d,d,w-3*d,h-3*d,edge)
             rect(c,2*d,2*d,w-4*d,h-4*d,mix(hi,face,.35f))
-            gradient(0f,h,face,mix(face,Color.WHITE,.15f),mix(face,lo,.26f))
+            gradient(0f,h,hi,face,mix(face,lo,.24f))
             c.drawRect(3*d,3*d,w-4*d,h-4*d,p)
             rect(c,4*d,h-4*d,w-4*d,h-3*d,mix(face,lo,.45f))
         }else{

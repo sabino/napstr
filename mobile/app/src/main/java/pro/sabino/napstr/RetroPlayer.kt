@@ -38,6 +38,18 @@ class RetroPlayer(
         if(s.amp)amp(c) else wave(c)
     }
 
+    // Measure the available viewport after window and navigation insets.
+    // Only the playlist or visualization stretches, never the control targets.
+    private fun fit(parent: LinearLayout, flexible: View, minimum: Int) {
+        val viewport = parent.parent as ScrollView
+        parent.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->
+            val fixed=(0 until parent.childCount).sumOf { parent.getChildAt(it).height }-flexible.height
+            val height=(viewport.height-fixed).coerceAtLeast(ctx.dp(minimum))
+            if (flexible.layoutParams.height!=height) {
+                flexible.layoutParams=flexible.layoutParams.apply{this.height=height}
+            }
+        }
+    }
     private fun LinearLayout.key(label:String,action:()->Unit)=ui.text(label,12,true,s.ink,true).apply{
         setOnClickListener{action()};background=ui.button()
     }
@@ -166,7 +178,8 @@ class RetroPlayer(
         }
         val list=c.put(ui.col().apply{background=ui.frame();pad(7,4)})
         titleBar(list,"NAPSTR PLAYLIST")
-        trackRows(list,false)
+        val rows=trackRows(list,false)
+        fit(c,rows,56)
         val actions=list.put(ui.row(),MATCH,48)
         actions.put(actions.key("ADD"){navigate(1)},0,40,1f)
         actions.put(actions.key("LIBRARY"){navigate(2)},0,40,1.4f)
@@ -182,7 +195,7 @@ class RetroPlayer(
         if(service!=null)service?.control(if(delta<0)"previous" else "next")
         else if(tracks.isNotEmpty())select((index+delta+tracks.size)%tracks.size)
     }
-    private fun trackRows(parent:LinearLayout,wave:Boolean){
+    private fun trackRows(parent:LinearLayout,wave:Boolean):ListView{
         val items=tracks
         val list=ListView(ctx).apply{
             divider=null;setBackgroundColor(if(wave)s.panel else s.display)
@@ -206,13 +219,19 @@ class RetroPlayer(
             setOnItemClickListener{_,_,i,_->select(i)}
             setSelection(index)
         }
+        list.setOnTouchListener { v,event ->
+            if(event.actionMasked==MotionEvent.ACTION_DOWN && (v.canScrollVertically(1)||v.canScrollVertically(-1)))v.parent.requestDisallowInterceptTouchEvent(true)
+            false
+        }
         if(wave)parent.put(list,MATCH,0,1f)
-        else parent.put(list,MATCH,(items.size.coerceIn(3,6))*44)
+        else parent.put(list,MATCH,68)
+        return list
     }
     private fun wave(c:LinearLayout){
         val wide=ctx.resources.configuration.screenWidthDp>=620
-        val viewH=(ctx.resources.configuration.screenHeightDp-335).coerceIn(325,520)
+        val viewH=320
         val panel=c.put(ui.row().apply{background=ui.grad(s.metal,s.top,across=true);pad(4,2)},MATCH,viewH)
+        fit(c,panel,320)
         val side=panel.put(ui.col().apply{background=ui.grad(Color.WHITE,s.metal,across=true)},if(wide)132 else 81,MATCH)
         val tools=listOf("Now\nPlaying" to {navigate(3)}, "Media\nGuide" to {navigate(0)}, "Media\nLibrary" to {navigate(2)}, "Search" to {navigate(1)}, "Queue" to openQueue,"Statistics" to stats)
         tools.forEachIndexed{i,(name,action)->
@@ -255,9 +274,11 @@ class RetroPlayer(
         keys.put(ui.icon(R.drawable.ic_volume_2,"Mute",s.ink,false){service?.let{it.gain=if(it.gain==0f)1f else 0f}},0,44,1f)
         keys.put(rail(true),0,46,2.1f)
         keys.put(ui.icon(R.drawable.ic_download,"Download",s.ink,false){download()},0,44,1f)
-        val modes=foot.put(ui.row(),MATCH,53)
+        val modes=foot.put(ui.row().apply{pad(4,1)},MATCH,53)
         modes.put(led("Shuffle",Core.shuffle){Core.shuffle=it},0,41,1f)
+        modes.put(View(ctx),s.gap,1)
         modes.put(led("Repeat",Core.repeat){Core.repeat=it;service?.control("repeat")},0,41,1f)
+        modes.put(View(ctx),s.gap,1)
         modes.put(modes.key("Queue"){openQueue()},0,41,1f)
     }
 
