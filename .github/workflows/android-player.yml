@@ -1,16 +1,14 @@
-name: Napstr Android player
+name: Native Napstr Android
 on:
   workflow_dispatch:
   push:
     branches: [android-player]
     paths:
-      - 'android/**'
+      - 'mobile/**'
       - 'standalone/**'
       - 'daemon/src/**'
-      - 'shared/**'
       - 'remote-protocol/**'
       - 'src-tauri/src/**'
-      - 'static/**'
       - '.github/workflows/android-player.yml'
 permissions:
   contents: read
@@ -20,20 +18,13 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 50
     env:
-      CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
       CARGO_BUILD_JOBS: 3
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            android/package-lock.json
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -43,35 +34,35 @@ jobs:
           packages: platform-tools platforms;android-36 build-tools;35.0.0 ndk;28.2.13676358
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-      - name: Prepare toolchain
+          targets: aarch64-linux-android
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            standalone/target
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: native-v1-${{ runner.os }}-${{ hashFiles('standalone/Cargo.lock','mobile/**/*.gradle') }}
+      - name: Build native ARM64 player
+        working-directory: mobile
         run: |
-          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          npm ci
-          npm --prefix android ci
-          npx svelte-kit sync
-      - name: Check Android and shared UI
+          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          ./build-core.sh aarch64
+          ./gradlew --no-daemon assembleDebug
+      - name: Verify signature, architecture and absence of WebView
         run: |
-          npm --prefix android run check
-          npm run test:unit
-      - name: Build ARM64 debug APK
-        working-directory: android
-        run: |
-          npm run android:init
-          npm run android:build -- --debug --apk --ci --target aarch64
-      - name: Verify package and checksum
-        run: |
-          apk=$(find android/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)
+          apk=mobile/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
-          unzip -Z1 "$apk" | grep '^lib/arm64-v8a/libnostrfy_lib.so$'
+          unzip -Z1 "$apk" | grep '^lib/arm64-v8a/libnapstr_standalone.so$'
+          if unzip -Z1 "$apk" | grep -E 'libnostrfy_lib|assets/.*\.(html|js)$'; then exit 1; fi
+          if grep -r -E 'android.webkit|WebView|JavascriptInterface' mobile/app/src/main/java; then exit 1; fi
           cp "$apk" Napstr-arm64-debug.apk
           sha256sum Napstr-arm64-debug.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: Napstr-arm64-${{ github.run_number }}
+          name: Napstr-native-arm64-${{ github.run_number }}
           path: |
             Napstr-arm64-debug.apk
             SHA256SUMS
           retention-days: 7
-          compression-level: 6
+    # Never upload the temporary CI signing key.

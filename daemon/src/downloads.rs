@@ -406,6 +406,13 @@ impl Downloads {
         Err(error)
     }
 
+    pub fn telemetry(&self, id: &str) -> Option<(String, u64, u64)> {
+        let jobs = self.jobs.lock().ok()?;
+        let job = jobs.values().find(|j| j.track.file_id == id)?;
+        let bytes = (job.progress * job.track.size as f64 / 100.).round() as u64;
+        Some((job.status.clone(), bytes, job.track.size))
+    }
+
     pub fn stream(&self, file_id: &str) -> Result<Option<(RemoteTrack, Progress)>, String> {
         let jobs = self.jobs.lock().map_err(|_| "Queue unavailable")?;
         let Some(job) = jobs.values().find(|job| job.track.file_id == file_id) else {
@@ -494,6 +501,8 @@ impl Downloads {
             .map_err(|_| "Stream unavailable")?
             .insert(job.id.clone(), rx);
         let mut remaining = job.track.size;
+        let mut published = 0;
+        let mut last_publish = std::time::Instant::now();
         let mut hash = Sha256::new();
         let mut buffer = vec![0; 256 * 1024];
         while remaining > 0 {
@@ -514,7 +523,14 @@ impl Downloads {
             // Make the next range visible only after the write is complete.
             // Keep the last byte back until both hash and format checks pass.
             let written = job.track.size - remaining;
-            if remaining > 0 && (written >= 32 * 1024 || written >= job.track.size / 4) {
+            if remaining > 0
+                && (written >= 32 * 1024 || written >= job.track.size / 4)
+                && (published == 0
+                    || written - published >= 128 * 1024
+                    || last_publish.elapsed() >= Duration::from_millis(120))
+            {
+                published = written;
+                last_publish = std::time::Instant::now();
                 output.flush().await.map_err(|e| e.to_string())?;
                 progress.send_modify(|state| state.bytes = written);
             }
@@ -577,28 +593,34 @@ impl Downloads {
 
     pub async fn search(&self, query: &str) -> Result<Vec<RemoteTrack>, String> {
         let token = catalogue_query_token(query);
-        let events = self
-            .client
-            .fetch_events(
+        let (events, availability) = tokio::join!(
+            self.client.fetch_events(
                 Filter::new()
                     .kind(Kind::from(30421))
                     .hashtag(token)
                     .limit(500),
-                Duration::from_secs(5),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        let availability = self.availability().await?;
+                Duration::from_secs(5)
+            ),
+            self.availability()
+        );
+        let events = events.map_err(|e| e.to_string())?;
+        let availability = availability?;
         let mut tracks = BTreeMap::<String, RemoteTrack>::new();
         for event in events.iter() {
+            // Skip offline sources before performing a signature verification.
+            let Some(file_id) = event.tags.identifier() else {
+                continue;
+            };
+            if !availability
+                .get(&event.pubkey.to_hex())
+                .is_some_and(|ids| ids.contains(file_id))
+            {
+                continue;
+            }
             let Some(mut track) = catalogue_track(event) else {
                 continue;
             };
-            if !crate::mobile::matches_query(query, &track)
-                || !availability
-                    .get(&event.pubkey.to_hex())
-                    .is_some_and(|ids| ids.contains(&track.file_id))
-            {
+            if !crate::mobile::matches_query(query, &track) {
                 continue;
             }
             let source = RemoteSource {

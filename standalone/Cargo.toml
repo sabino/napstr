@@ -23,3 +23,23 @@ walkdir = "2"
 
 [dev-dependencies]
 nostr-relay-builder = "0.44"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+mobile = ["dep:rustls", "dep:jni"]
+
+[dependencies.rustls]
+version = "0.23"
+default-features = false
+features = ["ring","std"]
+optional = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = {version="0.21.1",optional=true}
+
+[profile.dev.package.secp256k1-sys]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 2

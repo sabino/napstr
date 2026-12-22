@@ -158,6 +158,29 @@ impl Node {
         Err("No Nostr relays connected. Check your connection and retry.".into())
     }
 
+    /// Read state only. Viewing diagnostics must not bootstrap Tor or publish.
+    pub async fn telemetry(&self, id: &str) -> serde_json::Value {
+        let relays = self.client.relays().await;
+        let connected = relays.values().filter(|r| r.is_connected()).count();
+        let (tor, bootstrap) = self.tor.status();
+        let local = self.library.read().await.get(id).map(|f| f.size);
+        let (phase, received, size) = match local {
+            Some(size) => (
+                if self.cache.join(id).exists() {
+                    "cache"
+                } else {
+                    "saved"
+                }
+                .to_string(),
+                size,
+                size,
+            ),
+            None => self.downloads.telemetry(id).unwrap_or_default(),
+        };
+        serde_json::json!({"connected":connected,"relays":relays.len(),"tor":tor,"bootstrap":bootstrap,
+            "phase":phase,"received":received,"size":size})
+    }
+
     pub fn revision(&self) -> u64 {
         self.downloads.revision.load(Ordering::SeqCst)
     }
@@ -415,6 +438,9 @@ mod tests {
         let data = tmp.path().to_path_buf();
         let first = Node::open(data.clone()).await.unwrap();
         assert!(first.playback("../identity").await.is_err());
+        let idle = first.telemetry("").await;
+        assert_eq!(idle["tor"], "idle");
+        assert_eq!(idle["connected"], 0);
         fs::write(data.join("music/example.wav"), library::test_wav()).unwrap();
         let second = Node::open(data).await.unwrap();
         assert_eq!(first.key, second.key);
@@ -475,3 +501,6 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod integration;
+
+#[cfg(feature="mobile")]
+mod mobile_api;
