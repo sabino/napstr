@@ -32,6 +32,10 @@ output{color:#ffcf8f;font-size:14px}footer{margin-top:20px}
 <label>Typeface<select id="font"><option>sans-serif</option><option>sans-serif-condensed</option><option>serif</option><option>monospace</option></select></label>
 <label>Spacing<input id="gap" type="range" min="0" max="18"><span id="units"></span></label>
 <label>Napstr corners<input id="radius" type="range" min="0" max="28" value="21"></label>
+<div id="geometry" hidden>
+<label>Navigation width<input id="rail" type="range" min="112" max="178" value="144"><span id="railValue"></span></label>
+<label>Queue share<input id="share" type="range" min="24" max="43" value="38"><span id="shareValue"></span></label>
+</div>
 <h2>Colors</h2><div id="colors"></div>
 </section><section>
 <div id="preview">
@@ -55,17 +59,21 @@ for(const [k,name] of Object.entries(names)){
  i.type='color';i.id='c-'+k;l.append(name,i);$('colors').append(l);
 }
 function read(){
- return {version:1,name:$('title').value.trim(),base:$('base').value,font:$('font').value,gap:+$('gap').value,radius:+$('radius').value,colors:Object.fromEntries(Object.keys(names).map(k=>[k,$('c-'+k).value]))};
+ return {version:1,name:$('title').value.trim(),base:$('base').value,font:$('font').value,gap:+$('gap').value,radius:+$('radius').value,...($('base').value==='wave'?{rail:+$('rail').value,share:+$('share').value}:{}),colors:Object.fromEntries(Object.keys(names).map(k=>[k,$('c-'+k).value]))};
 }
 function show(){
  const o=read(),v=$('preview');v.className=o.base;v.style.fontFamily=o.font;
  for(const [k,val] of Object.entries(o.colors))v.style.setProperty('--'+k,val);
  v.style.setProperty('--gap',o.gap+'px');v.style.setProperty('--radius',o.radius+'px');
+ $('geometry').hidden=o.base!=='wave';
+ $('railValue').textContent=$('rail').value+'dp';
+ $('shareValue').textContent=$('share').value+'%';
  $('units').textContent=o.gap+'dp';$('result').textContent='';
 }
 function load(o){
  if(!Object.hasOwn(defaults,o.base))throw Error();
  const [gap,palette]=defaults[o.base];$('base').value=o.base;$('gap').value=o.gap??gap;
+ $('rail').value=o.rail??144;$('share').value=o.share??38;
  $('font').value=o.font||'sans-serif';$('radius').value=o.radius??21;
  if(o.name)$('title').value=o.name;
  Object.keys(names).forEach((k,i)=>$('c-'+k).value=o.colors?.[k]||'#'+palette.split(' ')[i]);show();

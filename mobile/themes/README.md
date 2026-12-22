@@ -36,6 +36,8 @@ external assets, resource IDs or URLs are loaded from theme files.
 | base | modern, classic, amp or wave |
 | gap | 0–18 dp between browsing controls |
 | radius | 0–28 dp corner radius of modern buttons |
+| rail | Media Player navigation width on wide screens, 112–178 dp (default 144) |
+| share | Media Player queue percentage of the remaining wide workspace, 24–43 (default 38). Clamped to 160–390 dp for readability. |
 | font | sans-serif, sans-serif-condensed, serif, monospace |
 | background, panel | Surfaces and control surrounds |
 | text, secondary | Primary and supporting text |

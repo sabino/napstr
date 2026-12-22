@@ -8,7 +8,8 @@ import java.util.Locale
 data class Skin(
     val name:String, val label:String, val base:String, val bg:Int, val panel:Int,
     val fg:Int, val dim:Int, val accent:Int, val top:Int, val ink:Int,
-    val metal:Int, val display:Int, val trim:Int, val gap:Int, val radius:Int, val font:String
+    val metal:Int, val display:Int, val trim:Int, val gap:Int, val radius:Int, val font:String,
+    val rail:Int=144, val share:Int=38
 ){
     val classic get()=base=="classic"
     val amp get()=base=="amp"
@@ -18,7 +19,7 @@ data class Skin(
     fun json():JSONObject {
         fun rgb(c:Int)="#%06X".format(Locale.ROOT,c and 0xffffff)
         return JSONObject().put("version",1).put("name",label).put("base",base)
-            .put("gap",gap).put("radius",radius).put("font",font)
+            .put("rail",rail).put("share",share).put("gap",gap).put("radius",radius).put("font",font)
             .put("colors",JSONObject().put("background",rgb(bg)).put("panel",rgb(panel))
                 .put("text",rgb(fg)).put("secondary",rgb(dim)).put("accent",rgb(accent))
                 .put("header",rgb(top)).put("buttonText",rgb(ink)).put("metal",rgb(metal))
@@ -41,7 +42,7 @@ data class Skin(
         fun parse(text:String):Skin {
             require(text.length<=16384)
             val o=JSONObject(text)
-            require(o.keys().asSequence().all{it in setOf("version","name","base","colors","gap","radius","font")})
+            require(o.keys().asSequence().all{it in setOf("version","name","base","colors","gap","radius","font","rail","share")})
             require(o.get("version")==1)
             val b=entries.single{it.base==o.get("base")}
             val name=(o.get("name") as String).trim()
@@ -64,7 +65,8 @@ data class Skin(
             return b.copy(name=PREFIX+name,label=name,bg=token("background"),panel=token("panel"),
                 fg=token("text"),dim=token("secondary"),accent=token("accent"),top=token("header"),
                 ink=token("buttonText"),metal=token("metal"),display=token("display"),trim=token("trim"),
-                gap=number("gap",b.gap,0..18),radius=number("radius",b.radius,0..28),font=font)
+                gap=number("gap",b.gap,0..18),radius=number("radius",b.radius,0..28),font=font,
+                rail=number("rail",b.rail,112..178),share=number("share",b.share,24..43))
         }
     }
 }

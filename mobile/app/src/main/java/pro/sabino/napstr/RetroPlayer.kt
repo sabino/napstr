@@ -35,7 +35,7 @@ class RetroPlayer(
 
     fun build(c:LinearLayout){
         c.pad(0)
-        if(s.amp)amp(c) else wave(c)
+        amp(c)
     }
 
     // Measure the available viewport after window and navigation insets.
@@ -95,7 +95,7 @@ class RetroPlayer(
                 override fun onProgressChanged(v:SeekBar,pos:Int,user:Boolean){
                     if(!user)return
                     if(volume)service?.gain=pos/100f
-                    else service?.let{clockView.text=clock(it.length*pos/10000)}
+                    else if(!s.wave) service?.let{clockView.text=clock(it.length*pos/10000)}
                 }
             })
         }
@@ -121,7 +121,10 @@ class RetroPlayer(
         }
     }
     private fun amp(c:LinearLayout){
-        val unit=c.put(ui.col().apply{background=ui.frame();pad(8,5)})
+        val sideBySide=ctx.resources.configuration.screenWidthDp>=800 && ctx.resources.configuration.screenHeightDp<600
+        val columns=if(sideBySide)c.put(ui.row().apply{gravity=Gravity.TOP}) else null
+        val unit=ui.col().apply{background=ui.frame();pad(8,5)}
+        if(columns==null)c.put(unit)else columns.put(unit,0,WRAP,1f)
         val deck=unit.put(ui.row(),MATCH,87)
         val screen=deck.put(ui.col().apply{background=ui.frame(true,s.display);pad(6,4)},0,MATCH,.39f)
         clockView=screen.put(Counter(ctx,s).apply{text="0:00"},MATCH,42)
@@ -156,7 +159,8 @@ class RetroPlayer(
         keys.put(ui.icon(R.drawable.ic_download,"Download",s.ink,true){download()},0,44,1f)
         state=unit.put(ui.text("",12,true,s.accent,true).apply{setBackgroundColor(s.display);setOnClickListener{stats()}},MATCH,33)
 
-        val eq=c.put(ui.col().apply{background=ui.frame();pad(6,3)})
+        val eq=ui.col().apply{background=ui.frame();pad(6,3)}
+        if(columns==null)c.put(eq)else columns.put(eq,0,260,1f)
         titleBar(eq,"NAPSTR EQUALIZER")
         val modes=eq.put(ui.row(),MATCH,42)
         val enabled=modes.put(led("ON",Tone.enabled){Tone.enabled=it;Tone.save();faders.forEach{f->f.invalidate()}},58,38)
@@ -169,7 +173,7 @@ class RetroPlayer(
                     if(!Tone.enabled)enabled.performClick()
                 }.show()
         },91,38)
-        val strips=eq.put(ui.row(),MATCH,130)
+        val strips=eq.put(ui.row(),MATCH,if(sideBySide)186 else 130)
         Tone.labels.forEachIndexed{i,label->
             val col=strips.put(ui.col(),0,MATCH,1f)
             faders.add(col.put(Fader(ctx,i,s),MATCH,0,1f))
@@ -195,7 +199,7 @@ class RetroPlayer(
         if(service!=null)service?.control(if(delta<0)"previous" else "next")
         else if(tracks.isNotEmpty())select((index+delta+tracks.size)%tracks.size)
     }
-    private fun trackRows(parent:LinearLayout,wave:Boolean):ListView{
+    fun trackRows(parent:LinearLayout,wave:Boolean):ListView{
         val items=tracks
         val list=ListView(ctx).apply{
             divider=null;setBackgroundColor(if(wave)s.panel else s.display)
@@ -206,7 +210,7 @@ class RetroPlayer(
                 override fun getItemId(i:Int)=i.toLong()
                 override fun getView(i:Int,old:View?,host:ViewGroup):View{
                     val t=items[i]
-                    val label=old as? TextView ?: ui.text("",if(wave)12 else 15,true).apply{
+                    val label=old as? TextView ?: ui.text("",if(wave)13 else 15,true).apply{
                         pad(6,0);height=ctx.dp(44);if(wave)maxLines=2
                     }
                     val current=Core.current!=null && index==i
@@ -227,68 +231,47 @@ class RetroPlayer(
         else parent.put(list,MATCH,68)
         return list
     }
-    private fun wave(c:LinearLayout){
-        val wide=ctx.resources.configuration.screenWidthDp>=620
-        val viewH=320
-        val panel=c.put(ui.row().apply{background=ui.grad(s.metal,s.top,across=true);pad(4,2)},MATCH,viewH)
-        fit(c,panel,320)
-        val side=panel.put(ui.col().apply{background=ui.grad(Color.WHITE,s.metal,across=true)},if(wide)132 else 81,MATCH)
-        val tools=listOf("Now\nPlaying" to {navigate(3)}, "Media\nGuide" to {navigate(0)}, "Media\nLibrary" to {navigate(2)}, "Search" to {navigate(1)}, "Queue" to openQueue,"Statistics" to stats)
-        tools.forEachIndexed{i,(name,action)->
-            side.put(ui.text(name,if(wide)15 else 12,true,s.ink).apply{
-                maxLines=2;pad(7,0);background=if(i==0)ui.grad(color("d6eaff"),s.metal,across=true) else null
-                setOnClickListener{action()}
-            },MATCH,0,1f)
-            side.put(View(ctx).apply{setBackgroundColor(mix(s.metal,s.top,.35f))},MATCH,1)
+    // One fixed transport across all Media Player pages. On wide displays
+    // seeking and volume share a row with playback controls.
+    fun waveControls(foot:LinearLayout,wide:Boolean){
+        foot.background=WavePanel(s,false)
+        foot.pad(8,5)
+        seek=rail()
+        if(!wide)foot.put(seek,MATCH,42)
+        val keys=foot.put(ui.row(),MATCH,56)
+        play=keys.put(transportKey(R.drawable.ic_play,"Play"){toggle()},54,54)
+        if(wide)keys.put(View(ctx),8,1)
+        keys.put(transportKey(R.drawable.ic_x,"Stop"){service?.finishPlayback()},44,44)
+        if(wide)keys.put(View(ctx),13,1)
+        keys.put(transportKey(R.drawable.ic_skip_back,"Previous"){step(-1)},44,44)
+        keys.put(transportKey(R.drawable.ic_skip_forward,"Next"){step(1)},44,44)
+        if(wide){
+            keys.put(View(ctx),8,1)
+            keys.put(seek,0,46,1f)
+            keys.put(View(ctx),8,1)
         }
-        val stage=panel.put(ui.col().apply{setBackgroundColor(s.display)},0,MATCH,if(wide)2.1f else 1.45f)
-        stage.put(ui.text(title,if(wide)23 else 17,true,Color.WHITE).apply{
-            pad(8);maxLines=2;setOnClickListener{menu()}
-        },MATCH,73)
-        stage.put(MeterView(ctx,true),MATCH,0,1f)
-        val pane=panel.put(ui.col().apply{setBackgroundColor(s.panel)},0,MATCH,1f)
-        pane.put(ui.text("Playlist",12,true,s.fg,true).apply{setBackgroundColor(s.top);setOnClickListener{openQueue()}},MATCH,44)
-        val size=if(wide)128 else 82
-        val art=pane.put(ui.col().apply{gravity=Gravity.CENTER;pad(2,8)})
-        val picture=if(song!=null)ui.cover(song,size) else ImageView(ctx)
-        picture.background=ColorDrawable(color("282f4b"))
-        picture.setImageDrawable(Note())
-        picture.setOnClickListener{menu()}
-        art.put(picture,size,size)
-        art.put(ui.text(title,12,false,Color.WHITE,true),MATCH,26)
-        trackRows(pane,true)
-        val strip=c.put(ui.row().apply{setBackgroundColor(color("212741"));pad(6,0)},MATCH,44)
-        strip.put(ui.icon(R.drawable.ic_ellipsis_vertical,"Track menu",Color.WHITE){menu()},41,44)
-        strip.put(ui.text("Visualization",12,false,s.fg),0,44,1f)
-        trackTime=strip.put(ui.text("",12,false,Color.WHITE),WRAP,44)
-        val status=c.put(ui.row().apply{setBackgroundColor(s.display);setOnClickListener{stats()};pad(10,0)},MATCH,42)
-        state=status.put(ui.text("",14,true,s.accent),0,MATCH,1f)
-        clockView=status.put(ui.text("",15,true,s.accent,true),68,MATCH)
-        val foot=c.put(ui.col().apply{background=WavePanel(s,false);pad(7,6)})
-        seek=foot.put(rail(),MATCH,42)
-        val keys=foot.put(ui.row(),MATCH,62)
-        play=keys.put(transportKey(R.drawable.ic_play,"Play"){toggle()},59,59)
-        keys.put(transportKey(R.drawable.ic_x,"Stop"){service?.finishPlayback()},0,45,1f)
-        keys.put(transportKey(R.drawable.ic_skip_back,"Previous"){step(-1)},0,45,1f)
-        keys.put(transportKey(R.drawable.ic_skip_forward,"Next"){step(1)},0,45,1f)
-        keys.put(ui.icon(R.drawable.ic_volume_2,"Mute",s.ink,false){service?.let{it.gain=if(it.gain==0f)1f else 0f}},0,44,1f)
-        keys.put(rail(true),0,46,2.1f)
-        keys.put(ui.icon(R.drawable.ic_download,"Download",s.ink,false){download()},0,44,1f)
-        val modes=foot.put(ui.row().apply{pad(4,1)},MATCH,53)
-        modes.put(led("Shuffle",Core.shuffle){Core.shuffle=it},0,41,1f)
+        keys.put(ui.icon(R.drawable.ic_volume_2,"Mute",s.ink){service?.let{it.gain=if(it.gain==0f)Core.prefs.getFloat("gain",1f)else 0f}},44,44)
+        if(wide)keys.put(rail(true),117,46)else keys.put(rail(true),0,46,1f)
+        keys.put(ui.icon(R.drawable.ic_download,"Download",s.ink){download()},44,44)
+        val modes=if(wide)keys else foot.put(ui.row().apply{pad(4,2)},MATCH,52)
+        val weight=if(wide)0f else 1f
+        val width=if(wide)86 else 0
+        modes.put(led("Shuffle",Core.shuffle){Core.shuffle=it},width,42,weight)
         modes.put(View(ctx),s.gap,1)
-        modes.put(led("Repeat",Core.repeat){Core.repeat=it;service?.control("repeat")},0,41,1f)
-        modes.put(View(ctx),s.gap,1)
-        modes.put(modes.key("Queue"){openQueue()},0,41,1f)
+        modes.put(led("Repeat",Core.repeat){Core.repeat=it;service?.control("repeat")},width,42,weight)
+        if(!wide){
+            modes.put(View(ctx),s.gap,1)
+            modes.put(modes.key("Queue"){openQueue()},0,42,1f)
+        }
     }
 
     fun update(pos:Long,total:Long,active:Boolean,feedback:String) {
         if(!dragging){
-            clockView.text=clock(pos)
+            if(!s.wave)clockView.text=clock(pos)
             seek.isEnabled=total>0
             seek.progress=if(total>0)(pos*10000/total).toInt() else 0
         }
-        state.text=if(s.wave&&active)"▶   $feedback" else feedback
+        if(!s.wave)state.text=feedback
         trackTime?.text="Total Time: "+clock(total)
         val format=service?.format
         val kb=if(format!=null&&format.bitrate>0)"${format.bitrate/1000} kbps" else song?.format.orEmpty()
