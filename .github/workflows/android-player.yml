@@ -43,6 +43,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: native-v1-${{ runner.os }}-${{ hashFiles('standalone/Cargo.lock','mobile/**/*.gradle') }}
+          restore-keys: native-v1-${{ runner.os }}-
       - name: Build native ARM64 player
         working-directory: mobile
         run: |
